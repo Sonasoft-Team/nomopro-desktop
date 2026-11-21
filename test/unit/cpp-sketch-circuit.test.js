@@ -113,4 +113,74 @@ describe("CppSession sketch circuit persistence", () => {
     s._showOpenDialog = async () => ({ canceled: false, filePaths: [zipPath] });
     assert.strictEqual((await s._handle("sketchImportZip", {})).circuit, null);
   });
+
+  describe("validation and stale files", () => {
+    const BIG = 2 * 1024 * 1024 + 10;
+
+    function diskFolder(circuitText) {
+      const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sk-")), "blink");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "blink.ino"), "x");
+      if (circuitText != null) fs.writeFileSync(path.join(dir, "circuit.json"), circuitText);
+      return dir;
+    }
+
+    it("oversize circuit.json on disk open gives null", async () => {
+      const s = makeSession();
+      const dir = diskFolder(JSON.stringify({ pad: "a".repeat(BIG) }));
+      s._showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+      const r = await s._handle("sketchOpenDisk", {});
+      assert.strictEqual(r.circuit, null);
+      assert.deepStrictEqual(Object.keys(r.files), ["code.ino"]);
+    });
+
+    it("array circuit.json on disk open gives null", async () => {
+      const s = makeSession();
+      const dir = diskFolder("[1,2]");
+      s._showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+      assert.strictEqual((await s._handle("sketchOpenDisk", {})).circuit, null);
+    });
+
+    it("oversize or array circuit.json in a zip gives null", async () => {
+      for (const text of [JSON.stringify({ pad: "a".repeat(BIG) }), "[1]"]) {
+        const s = makeSession();
+        const zipPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "z-")), "a.zip");
+        const z = new AdmZip();
+        z.addFile("a/a.ino", Buffer.from("x"));
+        z.addFile("a/circuit.json", Buffer.from(text));
+        z.writeZip(zipPath);
+        s._showOpenDialog = async () => ({ canceled: false, filePaths: [zipPath] });
+        const r = await s._handle("sketchImportZip", {});
+        assert.strictEqual(r.circuit, null);
+        assert.deepStrictEqual(Object.keys(r.files), ["code.ino"]);
+      }
+    });
+
+    it("saves reject an array or oversize circuit", async () => {
+      const s = makeSession();
+      s._showOpenDialog = async () => ({ canceled: false, filePaths: [os.tmpdir()] });
+      s._showSaveDialog = async () => ({ canceled: false, filePath: path.join(os.tmpdir(), "x.zip") });
+      for (const bad of [[1], { pad: "a".repeat(BIG) }, "str"]) {
+        for (const m of ["sketchSave", "sketchSaveDisk", "sketchExportZip"]) {
+          await assert.rejects(
+            s._handle(m, { name: "ping", files: FILES, circuit: bad }),
+            /invalid circuit/,
+          );
+        }
+      }
+    });
+
+    it("disk save with null circuit removes a stale circuit.json", async () => {
+      const s = makeSession();
+      const parent = fs.mkdtempSync(path.join(os.tmpdir(), "sketchparent-"));
+      s._showOpenDialog = async () => ({ canceled: false, filePaths: [parent] });
+      const target = path.join(parent, "ping");
+      await s._handle("sketchSaveDisk", { name: "ping", files: FILES, circuit: CIRCUIT });
+      assert.ok(fs.existsSync(path.join(target, "circuit.json")));
+      await s._handle("sketchSaveDisk", { name: "ping", files: FILES, circuit: null });
+      assert.ok(!fs.existsSync(path.join(target, "circuit.json")));
+      s._showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+      assert.strictEqual((await s._handle("sketchOpenDisk", {})).circuit, null);
+    });
+  });
 });
