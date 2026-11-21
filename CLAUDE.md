@@ -27,6 +27,11 @@ flashing misbehaves after `npm install`, check this step first).
 ```bash
 npm start                 # electron .  (opens DevTools automatically when unpackaged)
 ```
+Unpackaged, the main window loads the IDE from the GUI dev server `http://127.0.0.1:8601`
+(`main.js` `LINK_URL`), not from `src/gui`; only a packaged app uses `loadFile`. In that dev mode
+the `file://` iframes (Nomo C++, Nomo Sim) can't load inside the http page, so test those from
+the installed `src/gui` — a packaged build, or by pointing the window at
+`file://<repo>/src/gui/index.html`.
 
 **Test**
 ```bash
@@ -96,7 +101,7 @@ Local Ultralytics/YOLO training output (`runs/`, `yolov8*.pt`) is gitignored so 
 the NomoKit family GitHub Release pinned in `gui.lock.json` (built by
 `Sonasoft-Team/monorepo-nomopro`'s `release.yml`): `scripts/fetch-gui.js` downloads `gui.zip`,
 checks it against `SHA256SUMS`, replaces `src/gui` (Pro GUI with nested `nomokitjr/`, `nomokit-ml/`,
-`nomokit-cpp/`), copies `src/gui/nomokitjr` to the root `nomokitjr/` (the Pro GUI opens Jr from
+`nomokit-cpp/`, `nomokit-sim/`), copies `src/gui/nomokitjr` to the root `nomokitjr/` (the Pro GUI opens Jr from
 `<app>/nomokitjr` under `file://`), and sets `"gui"` in `src/version.json` to the pinned tag. Run it
 once after cloning, and again after changing `gui.lock.json`. It needs a token: `GITHUB_TOKEN` /
 `FAMILY_REPO_TOKEN`, or a logged-in `gh`. Editing files under `src/gui` by hand does nothing durable.
@@ -156,7 +161,7 @@ Python environment self-service and resilient, layered on top of the older auth/
 
 **Firmware flashing — `src/link` (ported from `nomo-link`).** `src/main/link.js` instantiates
 `OpenBlockLink` (`src/link/src/index.js`), a WebSocket server on port `20111` exposing
-`/openblock/ble` and `/openblock/serialport` routes (BLE route is skipped on macOS) — this is the
+`/openblock/ble`, `/openblock/serialport` and `/openblock/cpp` routes (BLE route is skipped on macOS) — this is the
 same "openblock-link-server" protocol/architecture used by `nomo-link`. `src/link/src/session/`
 holds per-connection session handlers (`ble.js`, `serialport.js`, `session.js`); `src/link/src/upload/`
 holds board-specific flashers (`arduino.js`, `microbit.js`, `micropython.js` for ESP32/RP2040).
@@ -169,6 +174,26 @@ is a direct port of `nomo-link`'s `link/` folder rather than an independent rewr
 exposes separate `micropython-flash` / `micropython-upload` / `micropython-detect` IPC handlers that
 call `src/link/src/upload/micropython.js` directly (bypassing the WebSocket server) for the
 renderer's MicroPython flashing UI.
+
+**`/openblock/cpp` — Nomo C++ and Nomo Sim backend (`src/link/src/session/cpp.js`).** A JSON-RPC
+session (one per WebSocket, its own build folder under the link's data dir, e.g. macOS
+`~/Library/Application Support/nomokit-desktop/link-data/link/cpp/<sessionId>`, removed on
+disconnect when idle) for the embedded Nomo C++ editor: boards/cores/libraries, verify, upload,
+serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Origins are
+allow-listed (`ALLOWED_ORIGINS`: `file://` / `"null"` plus the dev servers on 8601, 5173, 5174).
+`CPP_API_VERSION` stays `1` — Nomo C++ checks it with `!==`, so new methods are added and feature-
+detected rather than bumped. For **Nomo Sim** (the Arduino Uno simulator in the Pro IDE):
+- `simSupported()` -> `{ ok, supported: true, boards: ['arduino:avr:uno'] }`. Older apps answer
+  "Method not found", which the sim and the Pro IDE treat as "update the desktop app".
+- `simBuild({ fqbn, files })` -> `{ hex, memory: null }`: compiles with the same `arduino-cli`,
+  cores and libraries as Upload and returns the `.hex` text. Uno only; file names are validated
+  (sketch extensions, max 32 files, 1 MB, `code.ino` required); a build never returns a stale hex.
+- Sketches carry the student's simulator circuit: a `circuit` field in named sketches, and
+  `circuit.json` beside the files for disk save/open and zip export/import (never in `files`,
+  so it isn't an editor tab or compiled). It's a plain object capped at 2 MB; saving with no
+  circuit removes a stale `circuit.json`.
+Tests: `test/unit/cpp-sim-build.test.js` (includes a real `arduino-cli` compile, skipped when
+the CLI or the AVR core is missing) and `test/unit/cpp-sketch-circuit.test.js`.
 
 **Auxiliary windows — `src/auth`, `src/connection`, `src/update`.** These are plain static
 HTML/CSS/JS pages (Bootstrap-styled, Indonesian-language copy), not React/GUI-framework views —

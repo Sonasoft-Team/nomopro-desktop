@@ -12,11 +12,28 @@ Quick start (development):
 npm install
 ```
 
-2. Start the app
+2. Install the IDE (`src/gui` is not in git). Either the released build pinned in `gui.lock.json`:
+
+```bash
+npm run fetch:gui
+```
+
+or, to test an unreleased family build (e.g. Nomo Sim work), build it in `nomopro-mono` and install
+that folder:
+
+```bash
+npm run fetch:gui -- --local ../nomopro-mono/openblock-gui/build
+```
+
+3. Start the app
 
 ```bash
 npm start
 ```
+
+Unpackaged, the app loads the IDE from the GUI dev server on `http://127.0.0.1:8601`; the embedded
+Nomo C++ editor and Nomo Sim simulator only load from the installed `src/gui` (`file://`). See
+`CLAUDE.md` for details.
 
 API exposed to renderer (via preload):
 
