@@ -252,6 +252,33 @@ if (fs.existsSync(MOCHA)) {
   console.log("  ⚠ mocha not found, skipping Nomo Sim simBuild tests");
 }
 
+// 4d. Unit tests: sketch circuit persistence
+console.log("\n--- Sketch circuit unit tests ---");
+if (fs.existsSync(MOCHA)) {
+  const circuitResult = spawnSync(
+    process.execPath,
+    [MOCHA, path.join(__dirname, "unit", "cpp-sketch-circuit.test.js")],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: ROOT,
+    },
+  );
+  if (circuitResult.status === 0) {
+    console.log(circuitResult.stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => "  " + l)
+      .join("\n"));
+  } else {
+    console.error(circuitResult.stdout);
+    console.error(circuitResult.stderr);
+    exitCode = 1;
+  }
+} else {
+  console.log("  ⚠ mocha not found, skipping sketch circuit tests");
+}
+
 // 5. Source contract validation for pip
 console.log("\n--- Pip source contract validation ---");
 try {

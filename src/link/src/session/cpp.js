@@ -44,6 +44,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
+const CIRCUIT_FILE = "circuit.json";
 const SKETCH_FILE_EXT = [".ino", ".h", ".hpp", ".cpp", ".c", ".cc", ".S"];
 
 const CLI_TIMEOUT_MS = 30000;
@@ -559,7 +560,12 @@ class CppSession extends Session {
         fs.writeFileSync(
           p,
           JSON.stringify(
-            { name: params.name, files: params.files || {}, savedAt: Date.now() },
+            {
+              name: params.name,
+              files: params.files || {},
+              ...(params.circuit ? { circuit: params.circuit } : {}),
+              savedAt: Date.now(),
+            },
             null,
             2,
           ),
@@ -572,7 +578,7 @@ class CppSession extends Session {
         const p = this._sketchPath(params.name);
         if (!fs.existsSync(p)) throw new Error("sketch not found");
         const j = JSON.parse(fs.readFileSync(p, "utf8"));
-        return { name: j.name, files: j.files || {} };
+        return { name: j.name, files: j.files || {}, circuit: j.circuit ?? null };
       }
 
       case "sketchDelete": {
@@ -712,6 +718,27 @@ class CppSession extends Session {
       : dialog.showSaveDialog(opts);
   }
 
+  // Simulator circuit lives beside the sketch files as circuit.json. It is not
+  // a code file (not in SKETCH_FILE_EXT), so it never enters `files`.
+  _writeCircuit(dir, circuit) {
+    if (circuit) {
+      fs.writeFileSync(
+        path.join(dir, CIRCUIT_FILE),
+        JSON.stringify(circuit, null, 2),
+        "utf8",
+      );
+    }
+  }
+
+  _parseCircuit(text) {
+    try {
+      const c = JSON.parse(text);
+      return c && typeof c === "object" ? c : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async _sketchOpenDisk() {
     const res = await this._showOpenDialog({
       title: "Open sketch folder",
@@ -738,10 +765,13 @@ class CppSession extends Session {
       else files[path.basename(n)] = content;
     }
     if (!mainName) files["code.ino"] = "";
-    return { name: folderName, files };
+    let circuit = null;
+    const cp = path.join(dir, CIRCUIT_FILE);
+    if (fs.existsSync(cp)) circuit = this._parseCircuit(fs.readFileSync(cp, "utf8"));
+    return { name: folderName, files, circuit };
   }
 
-  async _sketchSaveDisk({ name, files }) {
+  async _sketchSaveDisk({ name, files, circuit }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
     const res = await this._showOpenDialog({
@@ -758,11 +788,12 @@ class CppSession extends Session {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
       fs.writeFileSync(path.join(target, outName), files[key], "utf8");
     }
+    this._writeCircuit(target, circuit);
     return { ok: true, dir: target };
   }
 
   // Export ke .zip (via `arduino-cli sketch archive`) dengan dialog Save.
-  async _sketchExportZip({ name, files }) {
+  async _sketchExportZip({ name, files, circuit }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
     const save = await this._showSaveDialog({
@@ -781,6 +812,7 @@ class CppSession extends Session {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
       fs.writeFileSync(path.join(tmp, outName), files[key], "utf8");
     }
+    this._writeCircuit(tmp, circuit);
     await this._runCli(
       this._cli(["sketch", "archive", tmp, save.filePath, "-f"]),
       CLI_TIMEOUT_MS,
@@ -809,15 +841,20 @@ class CppSession extends Session {
           `${folderName}.ino`.toLowerCase(),
       ) || inos[0];
     const files = {};
+    let circuit = null;
     for (const e of entries) {
       const base = path.basename(e.entryName);
+      if (base === CIRCUIT_FILE) {
+        circuit = this._parseCircuit(e.getData().toString("utf8"));
+        continue;
+      }
       if (!SKETCH_FILE_EXT.includes(path.extname(base))) continue;
       const text = e.getData().toString("utf8");
       if (main && e === main) files["code.ino"] = text;
       else files[base] = text;
     }
     if (!files["code.ino"]) files["code.ino"] = "";
-    return { name: folderName, files };
+    return { name: folderName, files, circuit };
   }
 
   _sketchList() {
