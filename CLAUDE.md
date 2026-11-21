@@ -100,6 +100,10 @@ checks it against `SHA256SUMS`, replaces `src/gui` (Pro GUI with nested `nomokit
 `<app>/nomokitjr` under `file://`), and sets `"gui"` in `src/version.json` to the pinned tag. Run it
 once after cloning, and again after changing `gui.lock.json`. It needs a token: `GITHUB_TOKEN` /
 `FAMILY_REPO_TOKEN`, or a logged-in `gh`. Editing files under `src/gui` by hand does nothing durable.
+To test an **unreleased** family build, run `nomopro-mono/scripts/build-family.sh` and then
+`npm run fetch:gui -- --local ../nomopro-mono/openblock-gui/build`: it installs that folder (no
+download/checksum), refreshes `nomokitjr/`, and leaves `src/version.json` alone so start-up doesn't
+offer to "update" over it. It refuses `--check`, so release builds can't use it.
 
 **GUI version and in-app updates must move together.** On start-up `src/main/sync.js` compares
 `src/version.json` `"gui"` with `"gui"` from `https://nomo-kit.com/api/check-update-dektop` and offers
