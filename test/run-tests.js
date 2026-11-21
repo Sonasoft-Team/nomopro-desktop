@@ -225,6 +225,33 @@ if (fs.existsSync(MOCHA)) {
   console.log("  ⚠ mocha not found, skipping Python stdin guard tests");
 }
 
+// 4c. Unit tests: Nomo Sim simBuild/simSupported RPC
+console.log("\n--- Nomo Sim simBuild unit tests ---");
+if (fs.existsSync(MOCHA)) {
+  const simResult = spawnSync(
+    process.execPath,
+    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js")],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: ROOT,
+    },
+  );
+  if (simResult.status === 0) {
+    console.log(simResult.stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => "  " + l)
+      .join("\n"));
+  } else {
+    console.error(simResult.stdout);
+    console.error(simResult.stderr);
+    exitCode = 1;
+  }
+} else {
+  console.log("  ⚠ mocha not found, skipping Nomo Sim simBuild tests");
+}
+
 // 5. Source contract validation for pip
 console.log("\n--- Pip source contract validation ---");
 try {
