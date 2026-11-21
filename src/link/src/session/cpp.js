@@ -115,6 +115,24 @@ class CppSession extends Session {
       this._monitorPort = null;
     }
     super.dispose();
+    this._cleanupSessionDir();
+  }
+
+  // Build dir scoped to this session: userData/cpp/<sessionId>.
+  _sessionDir() {
+    return path.join(this.userDataPath, "cpp", this._sessionId);
+  }
+
+  // Every session builds in its own folder and nothing else deletes it. Remove it on dispose,
+  // unless a tool is still running (it may still be writing there).
+  _cleanupSessionDir() {
+    if (this._tool) return;
+    try {
+      const root = path.resolve(this.userDataPath, "cpp");
+      const dir = path.resolve(this._sessionDir());
+      if (!this._sessionId || path.dirname(dir) !== root) return;
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (_) {}
   }
 
   // ---- arduino-cli plumbing ----
@@ -224,7 +242,7 @@ class CppSession extends Session {
   _newArduino(fqbn, port) {
     // userDataPath di-scope per session -> build dir terisolasi tanpa
     // mengubah arduino.js.
-    const scoped = path.join(this.userDataPath, "cpp", this._sessionId);
+    const scoped = this._sessionDir();
     return new Arduino(
       port || "",
       { type: "arduino", fqbn },
@@ -580,7 +598,7 @@ class CppSession extends Session {
         const p = this._sketchPath(params.name);
         if (!fs.existsSync(p)) throw new Error("sketch not found");
         const j = JSON.parse(fs.readFileSync(p, "utf8"));
-        return { name: j.name, files: j.files || {}, circuit: j.circuit ?? null };
+        return { name: j.name, files: j.files || {}, circuit: this._plainCircuit(j.circuit) };
       }
 
       case "sketchDelete": {
@@ -744,10 +762,13 @@ class CppSession extends Session {
   }
 
   // Loads: anything invalid (not an object, array, corrupt) -> null, never throws.
+  _plainCircuit(c) {
+    return c && typeof c === "object" && !Array.isArray(c) ? c : null;
+  }
+
   _parseCircuit(text) {
     try {
-      const c = JSON.parse(text);
-      return c && typeof c === "object" && !Array.isArray(c) ? c : null;
+      return this._plainCircuit(JSON.parse(text));
     } catch (_) {
       return null;
     }

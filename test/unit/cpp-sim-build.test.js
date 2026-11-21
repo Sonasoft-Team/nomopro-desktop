@@ -139,3 +139,55 @@ const haveCli = fs.existsSync(CLI) && fs.existsSync(YAML) && fs.existsSync(LESSO
     fs.rmSync(userData, { recursive: true, force: true });
   });
 });
+
+describe("CppSession dispose cleans the session build folder", () => {
+  function sessionWithUserData() {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), "simdispose-"));
+    const s = Object.create(CppSession.prototype);
+    s._tool = null;
+    s._socket = null;
+    s.userDataPath = userData;
+    s._sessionId = "123_abcdef";
+    // stubbed build: creates the scoped folder like Arduino would
+    s._newArduino = () => {
+      const dir = s._sessionDir();
+      return {
+        exportDir: () => dir,
+        build: async () => {
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, "code.ino.hex"), HEX);
+          return "Success";
+        },
+      };
+    };
+    return s;
+  }
+
+  it("removes cpp/<sessionId> after a build, leaving siblings alone", async () => {
+    const s = sessionWithUserData();
+    const sibling = path.join(s.userDataPath, "cpp", "other");
+    fs.mkdirSync(sibling, { recursive: true });
+    await s._handle("simBuild", { fqbn: "arduino:avr:uno", files: OK });
+    assert.ok(fs.existsSync(s._sessionDir()));
+    s.dispose();
+    assert.ok(!fs.existsSync(s._sessionDir()));
+    assert.ok(fs.existsSync(sibling));
+  });
+
+  it("keeps the folder while a tool is running", async () => {
+    const s = sessionWithUserData();
+    await s._handle("simBuild", { fqbn: "arduino:avr:uno", files: OK });
+    s._tool = {};
+    s.dispose();
+    assert.ok(fs.existsSync(s._sessionDir()));
+  });
+
+  it("never deletes outside userData/cpp", () => {
+    const s = sessionWithUserData();
+    s._sessionId = "..";
+    fs.mkdirSync(path.join(s.userDataPath, "cpp"), { recursive: true });
+    s.dispose();
+    assert.ok(fs.existsSync(path.join(s.userDataPath, "cpp")));
+    assert.ok(fs.existsSync(s.userDataPath));
+  });
+});

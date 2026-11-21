@@ -37,6 +37,16 @@ describe("CppSession sketch circuit persistence", () => {
     assert.deepStrictEqual(r.files, FILES);
   });
 
+  it("a stored non-object circuit (array) loads back null", async () => {
+    const s = makeSession();
+    fs.mkdirSync(s._sketchesDir(), { recursive: true });
+    fs.writeFileSync(
+      s._sketchPath("arr"),
+      JSON.stringify({ name: "arr", files: FILES, circuit: [1, 2] }),
+    );
+    assert.strictEqual((await s._handle("sketchLoad", { name: "arr" })).circuit, null);
+  });
+
   it("sketchSave without circuit loads back null", async () => {
     const s = makeSession();
     await s._handle("sketchSave", { name: "nc", files: FILES });

@@ -116,7 +116,7 @@ async function main() {
 
     const unpacked = path.join(tmp, "gui");
     await extract(path.join(tmp, "gui.zip"), { dir: unpacked });
-    for (const f of ["index.html", "manifest.json", "nomokitjr/index.html", "nomokit-ml/index.html", "nomokit-cpp/index.html"]) {
+    for (const f of ["index.html", "manifest.json", "nomokitjr/index.html", "nomokit-ml/index.html", "nomokit-cpp/index.html", "nomokit-sim/index.html"]) {
       if (!fs.existsSync(path.join(unpacked, f))) fail(`${f} missing from gui.zip`);
     }
 
