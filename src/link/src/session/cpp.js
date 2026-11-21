@@ -446,7 +446,7 @@ class CppSession extends Session {
         return this._exportBinary(params);
 
       case "simSupported":
-        return { ok: true, boards: [SIM_FQBN] };
+        return { ok: true, supported: true, boards: [SIM_FQBN] };
       case "simBuild":
         return this._simBuild(params);
       case "upload":

@@ -31,7 +31,7 @@ function makeSession(buildImpl) {
 describe("CppSession simSupported / simBuild", () => {
   it("simSupported reports uno", async () => {
     const s = makeSession();
-    assert.deepStrictEqual(await s._handle("simSupported", {}), { ok: true, boards: ["arduino:avr:uno"] });
+    assert.deepStrictEqual(await s._handle("simSupported", {}), { ok: true, supported: true, boards: ["arduino:avr:uno"] });
   });
 
   it("simBuild returns the hex text", async () => {
@@ -89,16 +89,16 @@ describe("CppSession simSupported / simBuild", () => {
     it("rejects '..' in names", () => bad({ ...OK, "a..b.h": "x" }, /invalid file name/));
     it("rejects leading dot", () => bad({ ...OK, ".hidden.h": "x" }, /invalid file name/));
     it("rejects bad extension", () => bad({ ...OK, "a.txt": "x" }, /invalid file name/));
-    it("rejects names over 64 chars", () => bad({ ...OK, ["a".repeat(63) + ".h"]: "x" }, /invalid file name/));
+    it("rejects names of 65 chars", () => bad({ ...OK, ["a".repeat(63) + ".h"]: "x" }, /invalid file name/));
     it("rejects more than 32 files", () => {
       const files = { ...OK };
       for (let i = 0; i < 32; i++) files[`f${i}.h`] = "x";
       return bad(files, /too many files/);
     });
     it("rejects content over 1 MB", () => bad({ ...OK, "big.h": "x".repeat(1024 * 1024) }, /too large/));
-    it("accepts 32 files and 64-char names", async () => {
+    it("accepts 32 files and a 64-char name", async () => {
       const s = makeSession();
-      const files = { ...OK, ["a".repeat(61) + ".h"]: "x" };
+      const files = { ...OK, ["a".repeat(62) + ".h"]: "x" };
       for (let i = 0; i < 30; i++) files[`f ${i}.cpp`] = "x";
       assert.strictEqual(Object.keys(files).length, 32);
       await s._simBuild({ fqbn: "arduino:avr:uno", files });
@@ -110,7 +110,16 @@ describe("CppSession simSupported / simBuild", () => {
 const TOOLS = path.join(__dirname, "../../src/link/tools");
 const CLI = path.join(TOOLS, "Arduino", "arduino-cli");
 const LESSON = path.join(__dirname, "../../../nomo-sim/src/lessons/blink/code.ino");
-const haveCli = fs.existsSync(CLI) && fs.existsSync(path.join(TOOLS, "Arduino", "arduino-cli.yaml")) && fs.existsSync(LESSON);
+const YAML = path.join(TOOLS, "Arduino", "arduino-cli.yaml");
+function haveAvrCore() {
+  try {
+    const r = require("child_process").spawnSync(CLI, ["core", "list", "--config-file", YAML], { encoding: "utf8", timeout: 20000 });
+    return r.status === 0 && /arduino:avr/.test(r.stdout);
+  } catch (e) {
+    return false;
+  }
+}
+const haveCli = fs.existsSync(CLI) && fs.existsSync(YAML) && fs.existsSync(LESSON) && haveAvrCore();
 
 (haveCli ? describe : describe.skip)("simBuild with the real bundled arduino-cli", function () {
   this.timeout(180000);
