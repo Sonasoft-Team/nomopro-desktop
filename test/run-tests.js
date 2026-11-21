@@ -87,6 +87,21 @@ try {
     mainSource.includes("nomopro-python-version"),
     "main.js must register nomopro-python-version handler",
   );
+  // `npm run start:gui`: an unpackaged app can load the installed src/gui (file://) instead of
+  // the GUI dev server, and never a packaged one by accident.
+  require("assert").ok(
+    /USE_LOCAL_GUI\s*=\s*!app\.isPackaged\s*&&\s*process\.argv\.includes\("--local-gui"\)/.test(mainSource),
+    "main.js must gate --local-gui on !app.isPackaged",
+  );
+  require("assert").ok(
+    /if \(app\.isPackaged \|\| USE_LOCAL_GUI\)[\s\S]{0,200}loadFile\(path\.join\(__dirname, "\/src\/gui\/index\.html"\)\)/.test(mainSource),
+    "main.js must loadFile src/gui when packaged or --local-gui",
+  );
+  require("assert").strictEqual(
+    JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["start:gui"],
+    "electron . --local-gui",
+    "package.json must have the start:gui script",
+  );
 
   // Verify preload.js has the right API contracts
   const preloadSource = fs.readFileSync(path.join(ROOT, "preload.js"), "utf8");

@@ -10,6 +10,7 @@
     "fetch:driver": "rimraf tools firmwares && node src/link/script/download-tools.js && node src/link/script/download-firmwares.js",
     "fetch:gui": "node scripts/fetch-gui.js",
     "start": "electron .",
+    "start:gui": "electron . --local-gui",
     "link:dev": "node scripts/run-link-dev.js",
     "test:smoke": "node test/run-tests.js",
     "test:e2e": "node test/e2e/e2e-test-matrix.js",

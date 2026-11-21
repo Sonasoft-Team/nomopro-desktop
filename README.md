@@ -25,15 +25,15 @@ that folder:
 npm run fetch:gui -- --local ../nomopro-mono/openblock-gui/build
 ```
 
-3. Start the app
+3. Start the app with the IDE you just installed:
 
 ```bash
-npm start
+npm run start:gui
 ```
 
-Unpackaged, the app loads the IDE from the GUI dev server on `http://127.0.0.1:8601`; the embedded
-Nomo C++ editor and Nomo Sim simulator only load from the installed `src/gui` (`file://`). See
-`CLAUDE.md` for details.
+Plain `npm start` loads the IDE from the GUI dev server on `http://127.0.0.1:8601` instead (start it
+with `npm start` in `nomopro-mono/openblock-gui`), where the embedded Nomo C++ editor and Nomo Sim
+simulator can't load. See `CLAUDE.md` for details.
 
 API exposed to renderer (via preload):
 

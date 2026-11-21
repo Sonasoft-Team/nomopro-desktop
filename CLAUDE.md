@@ -26,12 +26,14 @@ flashing misbehaves after `npm install`, check this step first).
 **Dev**
 ```bash
 npm start                 # electron .  (opens DevTools automatically when unpackaged)
+npm run start:gui         # electron . --local-gui: unpackaged, but loads the installed src/gui
 ```
-Unpackaged, the main window loads the IDE from the GUI dev server `http://127.0.0.1:8601`
-(`main.js` `LINK_URL`), not from `src/gui`; only a packaged app uses `loadFile`. In that dev mode
-the `file://` iframes (Nomo C++, Nomo Sim) can't load inside the http page, so test those from
-the installed `src/gui` — a packaged build, or by pointing the window at
-`file://<repo>/src/gui/index.html`.
+Unpackaged, `npm start` loads the IDE from the GUI dev server `http://127.0.0.1:8601`
+(`main.js` `LINK_URL`; run `npm start` in `nomopro-mono/openblock-gui` first), not from `src/gui`.
+In that mode the `file://` iframes (Nomo C++, Nomo Sim) can't load inside the http page.
+`npm run start:gui` instead loads the installed `src/gui` with `loadFile`, exactly like a packaged
+app (`USE_LOCAL_GUI` in `main.js`; ignored when packaged) — use it after `npm run fetch:gui` or
+`fetch:gui -- --local <dir>`. The smoke checks guard that it stays dev-only.
 
 **Test**
 ```bash

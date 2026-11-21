@@ -145,6 +145,11 @@ if (!gotSingleInstanceLock) {
 }
 
 const LINK_URL = "http://127.0.0.1:8601";
+// `npm run start:gui` (electron . --local-gui): an UNPACKAGED app loads the installed src/gui over
+// file://, exactly like a packaged app, instead of the GUI dev server above. Use it to test a
+// build installed with `npm run fetch:gui` / `fetch:gui -- --local <dir>`; the file:// iframes
+// (Nomo C++, Nomo Sim) can't load inside the http dev-server page. Ignored when packaged.
+const USE_LOCAL_GUI = !app.isPackaged && process.argv.includes("--local-gui");
 // How long to wait for the link server `ready` event before loading the
 // GUI anyway (did-fail-load retry below still covers a slow server).
 const LINK_READY_TIMEOUT_MS = 10000;
@@ -160,7 +165,8 @@ const loadInitialPage = () => {
     win.loadFile(path.join(__dirname, "/src/auth/index.html"));
     return;
   }
-  if (app.isPackaged) {
+  if (app.isPackaged || USE_LOCAL_GUI) {
+    if (USE_LOCAL_GUI) logger.info("Loading the installed src/gui (--local-gui)");
     win.loadFile(path.join(__dirname, "/src/gui/index.html"));
     return;
   }
