@@ -4,6 +4,7 @@ const {
   readProject,
   writeProject,
   isAllowedSavePath,
+  isMainFrameSender,
 } = require("../../src/main/nomosim-files");
 
 // Minimal in-memory fs. `failRename` simulates a failed final step, `failWrite` a failed write.
@@ -99,6 +100,24 @@ describe("nomosim-files", () => {
       assert.strictEqual(isAllowedSavePath("/etc/passwd", set), false);
       assert.strictEqual(isAllowedSavePath(null, set), false);
       assert.strictEqual(isAllowedSavePath(42, set), false);
+    });
+  });
+
+  describe("isMainFrameSender", () => {
+    const main = { id: "main" };
+    const wc = { mainFrame: main };
+    const win = { webContents: wc, isDestroyed: () => false };
+    it("accepts the main frame of the window", () => {
+      assert.strictEqual(isMainFrameSender({ sender: wc, senderFrame: main }, win), true);
+    });
+    it("rejects a subframe of the same WebContents", () => {
+      assert.strictEqual(isMainFrameSender({ sender: wc, senderFrame: { id: "iframe" } }, win), false);
+    });
+    it("rejects other senders, a missing frame and a destroyed window", () => {
+      assert.strictEqual(isMainFrameSender({ sender: {}, senderFrame: main }, win), false);
+      assert.strictEqual(isMainFrameSender({ sender: wc }, win), false);
+      assert.strictEqual(isMainFrameSender({ sender: wc, senderFrame: main }, { ...win, isDestroyed: () => true }), false);
+      assert.strictEqual(isMainFrameSender({ sender: wc, senderFrame: main }, null), false);
     });
   });
 });

@@ -112,6 +112,15 @@ try {
     );
   }
   require("assert").ok(
+    mainSource.includes("isMainFrameSender(event, win)") &&
+      (mainSource.match(/fromMainWindow\(event\)/g) || []).length >= 4,
+    "main.js nomosim handlers must all check the sender is the main frame",
+  );
+  require("assert").ok(
+    mainSource.includes("swallowAbortedNav(loadInitialPage({ direct: true }))"),
+    "main.js nomosim-back must load directly and tolerate an aborted navigation",
+  );
+  require("assert").ok(
     mainSource.includes("nomokit-sim/index.html"),
     "main.js nomosim-open must load nomokit-sim/index.html",
   );
@@ -120,8 +129,8 @@ try {
     "main.js nomosim-open must validate lang to en|id",
   );
   require("assert").ok(
-    /will-prevent-unload[\s\S]{0,600}Leave[\s\S]{0,200}Stay/.test(mainSource),
-    "main.js must show a Leave/Stay dialog on will-prevent-unload",
+    /will-prevent-unload[\s\S]{0,600}buttons: \["Keluar", "Batal"\],\s*defaultId: 1/.test(mainSource),
+    "main.js must show the Keluar/Batal dialog (default Batal) on will-prevent-unload",
   );
 
   // Verify preload.js has the right API contracts

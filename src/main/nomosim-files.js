@@ -48,4 +48,17 @@ function isAllowedSavePath(filePath, allowed) {
   return typeof filePath === "string" && allowed.has(filePath);
 }
 
-module.exports = { EXT, MAX_BYTES, readProject, writeProject, isAllowedSavePath };
+// IPC from a subframe has the same WebContents as the main frame, and the preload runs in every
+// iframe, so also require that the call came from the top-level frame.
+function isMainFrameSender(event, win) {
+  return !!(
+    win &&
+    !win.isDestroyed() &&
+    event &&
+    event.sender === win.webContents &&
+    event.senderFrame &&
+    event.senderFrame === win.webContents.mainFrame
+  );
+}
+
+module.exports = { isMainFrameSender, EXT, MAX_BYTES, readProject, writeProject, isAllowedSavePath };

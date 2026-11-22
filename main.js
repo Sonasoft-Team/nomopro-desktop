@@ -159,17 +159,19 @@ const INITIAL_LOAD_MAX_RETRIES = 5;
 // The http://127.0.0.1:8601 link URL is dev-only: in dev we wait for the
 // link server `ready` event instead of racing server.listen() (which
 // previously produced intermittent ERR_CONNECTION_REFUSED blank windows).
-const loadInitialPage = () => {
+// `direct` (Nomo Sim "back"): the dev link server is already up, so load LINK_URL now instead of
+// waiting for a `ready` event that fired at startup (and leaving listeners behind).
+// Returns the navigation promise (when there is one) so callers can handle an aborted load.
+const loadInitialPage = ({ direct = false } = {}) => {
   if (!win || win.isDestroyed()) return;
   if (token.token === undefined) {
-    win.loadFile(path.join(__dirname, "/src/auth/index.html"));
-    return;
+    return win.loadFile(path.join(__dirname, "/src/auth/index.html"));
   }
   if (app.isPackaged || USE_LOCAL_GUI) {
     if (USE_LOCAL_GUI) logger.info("Loading the installed src/gui (--local-gui)");
-    win.loadFile(path.join(__dirname, "/src/gui/index.html"));
-    return;
+    return win.loadFile(path.join(__dirname, "/src/gui/index.html"));
   }
+  if (direct) return win.loadURL(LINK_URL);
   const doLoad = () => {
     if (!win || win.isDestroyed()) return;
     win.loadURL(LINK_URL).catch((err) => {
@@ -234,7 +236,7 @@ const createWindow = () => {
     try {
       choice = dialog.showMessageBoxSync(win, {
         type: "warning",
-        buttons: ["Leave", "Stay"],
+        buttons: ["Keluar", "Batal"],
         defaultId: 1,
         cancelId: 1,
         noLink: true,
@@ -543,25 +545,38 @@ const childProcess = require("child_process");
 const nomosimFiles = require("./src/main/nomosim-files");
 let nomoSimAllowedPaths = new Set();
 
-const fromMainWindow = (event) =>
-  !!win && !win.isDestroyed() && event.sender === win.webContents;
+const fromMainWindow = (event) => nomosimFiles.isMainFrameSender(event, win);
+
+// Choosing "Stay" in the unsaved-changes dialog aborts the navigation (ERR_ABORTED): normal.
+const swallowAbortedNav = (p) =>
+  Promise.resolve(p).catch((err) => {
+    if (err && (err.code === "ERR_ABORTED" || err.errno === -3)) {
+      logger.info("Nomo Sim window swap cancelled (Stay)");
+      return;
+    }
+    logger.warn("Nomo Sim window swap failed: " + ((err && err.message) || err));
+  });
 
 ipcMain.handle("nomosim-open", async (event, args) => {
   if (!fromMainWindow(event)) return;
   // Only 'en' | 'id' is ever used; the page loaded is fixed, never renderer-supplied.
   const lang = args && args.lang === "id" ? "id" : "en";
   if (app.isPackaged || USE_LOCAL_GUI) {
-    await win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
-      query: { lang },
-    });
+    await swallowAbortedNav(
+      win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
+        query: { lang },
+      }),
+    );
   } else {
-    await win.loadURL(LINK_URL + "/nomokit-sim/index.html?lang=" + lang);
+    await swallowAbortedNav(
+      win.loadURL(LINK_URL + "/nomokit-sim/index.html?lang=" + lang),
+    );
   }
 });
 
 ipcMain.handle("nomosim-back", async (event) => {
   if (!fromMainWindow(event)) return;
-  loadInitialPage();
+  await swallowAbortedNav(loadInitialPage({ direct: true }));
 });
 
 ipcMain.handle("nomosim-file-open", async (event) => {
