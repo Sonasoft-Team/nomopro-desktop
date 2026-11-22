@@ -197,7 +197,8 @@ detected rather than bumped. For **Nomo Sim** (the standalone Arduino Uno simula
   `nomosim-file-save` (`src/main/nomosim-files.js`: `.nomosim`, max 1 MB, tmp+rename writes; save
   writes without a dialog only to paths this window's dialogs returned). Results: open ->
   `{path,text}` | `null` | `{error}`; save -> `{path}` | `null` | `{error}`. Only the main frame may call
-  these (`nomosim-open`/`-back`/files reject iframes). Nomo C++ keeps no circuit any more.
+  these (`nomosim-open`/`-back`/files reject iframes; defence in depth, not an isolation boundary: a
+  same-origin iframe could in principle reach `window.top`). Nomo C++ keeps no circuit any more.
 Tests: `test/unit/cpp-sim-build.test.js` (includes a real `arduino-cli` compile, skipped when
 the CLI or the AVR core is missing).
 

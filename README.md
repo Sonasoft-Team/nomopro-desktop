@@ -41,6 +41,12 @@ API exposed to renderer (via preload):
 - `window.openblockDesktopPython.runPythonCode(code)` — invoke, returns `{ exitCode, stdout, stderr, commands }`
 - `window.openblockDesktopPython.stopPythonCode()` — invoke, stops running process
 - `electronAPI.on(channel, handler)` — subscribe to events; renderer can listen to `openblock-python-stdout` and `openblock-python-stderr` for live streaming.
+- `electronAPI.nomoSim.open({ lang })` — swap the window to Nomo Sim (`lang` is `en` or `id`)
+- `electronAPI.nomoSim.backToMenu()` — swap back to the landing page (reloads the GUI)
+- `electronAPI.nomoSim.openFile()` — `.nomosim` open dialog; resolves `{ path, text }`, `null` (cancelled) or `{ error }`
+- `electronAPI.nomoSim.saveFile({ path, suggestedName, text })` — save a `.nomosim`; resolves `{ path }`, `null` or `{ error }`
+
+The `nomoSim` calls are accepted from the main frame only. That check is defence in depth, not an isolation boundary (a same-origin iframe could in principle reach `window.top`).
 
 ## Creating a Release
 
