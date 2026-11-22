@@ -30,7 +30,8 @@ npm run start:gui         # electron . --local-gui: unpackaged, but loads the in
 ```
 Unpackaged, `npm start` loads the IDE from the GUI dev server `http://127.0.0.1:8601`
 (`main.js` `LINK_URL`; run `npm start` in `nomopro-mono/openblock-gui` first), not from `src/gui`.
-In that mode the `file://` iframes (Nomo C++, Nomo Sim) can't load inside the http page.
+In that mode the `file://` Nomo C++ iframe can't load inside the http page, and the Nomo Sim card's
+window swap (`file://` page) fails.
 `npm run start:gui` instead loads the installed `src/gui` with `loadFile`, exactly like a packaged
 app (`USE_LOCAL_GUI` in `main.js`; ignored when packaged) — use it after `npm run fetch:gui` or
 `fetch:gui -- --local <dir>`. The smoke checks guard that it stays dev-only.
@@ -184,18 +185,19 @@ disconnect when idle) for the embedded Nomo C++ editor: boards/cores/libraries, 
 serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Origins are
 allow-listed (`ALLOWED_ORIGINS`: `file://` / `"null"` plus the dev servers on 8601, 5173, 5174).
 `CPP_API_VERSION` stays `1` — Nomo C++ checks it with `!==`, so new methods are added and feature-
-detected rather than bumped. For **Nomo Sim** (the Arduino Uno simulator in the Pro IDE):
+detected rather than bumped. For **Nomo Sim** (the standalone Arduino Uno simulator, opened from the Pro IDE's landing-page card):
 - `simSupported()` -> `{ ok, supported: true, boards: ['arduino:avr:uno'] }`. Older apps answer
-  "Method not found", which the sim and the Pro IDE treat as "update the desktop app".
+  "Method not found", which the sim treats as "update the desktop app".
 - `simBuild({ fqbn, files })` -> `{ hex, memory: null }`: compiles with the same `arduino-cli`,
   cores and libraries as Upload and returns the `.hex` text. Uno only; file names are validated
   (sketch extensions, max 32 files, 1 MB, `code.ino` required); a build never returns a stale hex.
-- Nomo Sim is a standalone window swap, not an overlay: `electronAPI.nomoSim` (preload) ->
+- Nomo Sim is a standalone window swap, not an overlay or iframe: `electronAPI.nomoSim` (preload) ->
   `nomosim-open {lang}` (main.js; `lang` only `en`|`id`, loads `src/gui/nomokit-sim/index.html`, or
   the dev server's copy), `nomosim-back` (`loadInitialPage()`), `nomosim-file-open` /
   `nomosim-file-save` (`src/main/nomosim-files.js`: `.nomosim`, max 1 MB, tmp+rename writes; save
   writes without a dialog only to paths this window's dialogs returned). Results: open ->
-  `{path,text}` | `null` | `{error}`; save -> `{path}` | `null` | `{error}`.
+  `{path,text}` | `null` | `{error}`; save -> `{path}` | `null` | `{error}`. Only the main frame may call
+  these (`nomosim-open`/`-back`/files reject iframes). Nomo C++ keeps no circuit any more.
 Tests: `test/unit/cpp-sim-build.test.js` (includes a real `arduino-cli` compile, skipped when
 the CLI or the AVR core is missing).
 

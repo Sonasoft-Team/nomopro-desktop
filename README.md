@@ -32,8 +32,8 @@ npm run start:gui
 ```
 
 Plain `npm start` loads the IDE from the GUI dev server on `http://127.0.0.1:8601` instead (start it
-with `npm start` in `nomopro-mono/openblock-gui`), where the embedded Nomo C++ editor and Nomo Sim
-simulator can't load. See `CLAUDE.md` for details.
+with `npm start` in `nomopro-mono/openblock-gui`), where the embedded Nomo C++ editor and the Nomo Sim
+card (which swaps the window to the simulator) can't load. See `CLAUDE.md` for details.
 
 API exposed to renderer (via preload):
 
