@@ -234,8 +234,8 @@ const createWindow = () => {
     try {
       choice = dialog.showMessageBoxSync(win, {
         type: "warning",
-        buttons: ["Keluar", "Batal"],
-        defaultId: 0,
+        buttons: ["Leave", "Stay"],
+        defaultId: 1,
         cancelId: 1,
         noLink: true,
         message: "Changes you made may not be saved.",
@@ -248,6 +248,9 @@ const createWindow = () => {
     );
     if (choice === 0) event.preventDefault();
   });
+  // Paths this window's open/save dialogs returned: the only ones nomosim-file-save may write
+  // to without asking again.
+  nomoSimAllowedPaths = new Set();
   win.maximize();
   if (!app.isPackaged) win.webContents.openDevTools();
   // Retry the initial GUI load if the dev link server is not accepting
@@ -535,6 +538,67 @@ const setMenu = () => _setMenu({ win, appRoot, app });
 // ---- Hardened Python runner IPC for renderer bridge ----
 const { ipcMain } = require("electron");
 const childProcess = require("child_process");
+
+// ---- Nomo Sim: the single window swaps between the IDE and Nomo Sim ----
+const nomosimFiles = require("./src/main/nomosim-files");
+let nomoSimAllowedPaths = new Set();
+
+const fromMainWindow = (event) =>
+  !!win && !win.isDestroyed() && event.sender === win.webContents;
+
+ipcMain.handle("nomosim-open", async (event, args) => {
+  if (!fromMainWindow(event)) return;
+  // Only 'en' | 'id' is ever used; the page loaded is fixed, never renderer-supplied.
+  const lang = args && args.lang === "id" ? "id" : "en";
+  if (app.isPackaged || USE_LOCAL_GUI) {
+    await win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
+      query: { lang },
+    });
+  } else {
+    await win.loadURL(LINK_URL + "/nomokit-sim/index.html?lang=" + lang);
+  }
+});
+
+ipcMain.handle("nomosim-back", async (event) => {
+  if (!fromMainWindow(event)) return;
+  loadInitialPage();
+});
+
+ipcMain.handle("nomosim-file-open", async (event) => {
+  if (!fromMainWindow(event)) return null;
+  const res = await dialog.showOpenDialog(win, {
+    properties: ["openFile"],
+    filters: [{ name: "Nomo Sim project", extensions: ["nomosim"] }],
+  });
+  if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
+  const r = nomosimFiles.readProject(res.filePaths[0], fs);
+  if (r.path) nomoSimAllowedPaths.add(r.path);
+  return r;
+});
+
+ipcMain.handle("nomosim-file-save", async (event, args) => {
+  if (!fromMainWindow(event)) return null;
+  const { path: reqPath, suggestedName, text } = args || {};
+  let target;
+  if (nomosimFiles.isAllowedSavePath(reqPath, nomoSimAllowedPaths)) {
+    target = reqPath;
+  } else {
+    const base =
+      String(suggestedName || "")
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
+        .replace(/^[.\s]+|[.\s]+$/g, "")
+        .slice(0, 64) || "project";
+    const res = await dialog.showSaveDialog(win, {
+      defaultPath: base + nomosimFiles.EXT,
+      filters: [{ name: "Nomo Sim project", extensions: ["nomosim"] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    target = res.filePath;
+  }
+  const r = nomosimFiles.writeProject(target, text, fs);
+  if (r.path) nomoSimAllowedPaths.add(r.path);
+  return r;
+});
 
 let currentPythonProc = null;
 let currentPythonTimeout = null;

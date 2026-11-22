@@ -103,6 +103,27 @@ try {
     "package.json must have the start:gui script",
   );
 
+  // Nomo Sim standalone window: the four IPC channels, lang validation, the bundled page,
+  // and the Leave/Stay dialog for unsaved changes.
+  for (const ch of ["nomosim-open", "nomosim-back", "nomosim-file-open", "nomosim-file-save"]) {
+    require("assert").ok(
+      mainSource.includes(`"${ch}"`),
+      `main.js must register the ${ch} channel`,
+    );
+  }
+  require("assert").ok(
+    mainSource.includes("nomokit-sim/index.html"),
+    "main.js nomosim-open must load nomokit-sim/index.html",
+  );
+  require("assert").ok(
+    /lang === "id" \? "id" : "en"/.test(mainSource),
+    "main.js nomosim-open must validate lang to en|id",
+  );
+  require("assert").ok(
+    /will-prevent-unload[\s\S]{0,600}Leave[\s\S]{0,200}Stay/.test(mainSource),
+    "main.js must show a Leave/Stay dialog on will-prevent-unload",
+  );
+
   // Verify preload.js has the right API contracts
   const preloadSource = fs.readFileSync(path.join(ROOT, "preload.js"), "utf8");
   require("assert").ok(
@@ -112,6 +133,10 @@ try {
   require("assert").ok(
     preloadSource.includes("nomoproDesktopPython"),
     "preload.js must expose nomoproDesktopPython",
+  );
+  require("assert").ok(
+    /nomoSim:\s*\{[\s\S]*?open:[\s\S]*?backToMenu:[\s\S]*?openFile:[\s\S]*?saveFile:/.test(preloadSource),
+    "preload.js must expose nomoSim.open/backToMenu/openFile/saveFile",
   );
   require("assert").ok(
     preloadSource.includes("fileStorage"),
@@ -267,31 +292,31 @@ if (fs.existsSync(MOCHA)) {
   console.log("  ⚠ mocha not found, skipping Nomo Sim simBuild tests");
 }
 
-// 4d. Unit tests: sketch circuit persistence
-console.log("\n--- Sketch circuit unit tests ---");
+// 4d. Unit tests: Nomo Sim project file helpers
+console.log("\n--- Nomo Sim project files unit tests ---");
 if (fs.existsSync(MOCHA)) {
-  const circuitResult = spawnSync(
+  const filesResult = spawnSync(
     process.execPath,
-    [MOCHA, path.join(__dirname, "unit", "cpp-sketch-circuit.test.js")],
+    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js")],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       cwd: ROOT,
     },
   );
-  if (circuitResult.status === 0) {
-    console.log(circuitResult.stdout
+  if (filesResult.status === 0) {
+    console.log(filesResult.stdout
       .split("\n")
       .filter((l) => l.trim())
       .map((l) => "  " + l)
       .join("\n"));
   } else {
-    console.error(circuitResult.stdout);
-    console.error(circuitResult.stderr);
+    console.error(filesResult.stdout);
+    console.error(filesResult.stderr);
     exitCode = 1;
   }
 } else {
-  console.log("  ⚠ mocha not found, skipping sketch circuit tests");
+  console.log("  ⚠ mocha not found, skipping Nomo Sim project files tests");
 }
 
 // 5. Source contract validation for pip

@@ -44,8 +44,6 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
-const CIRCUIT_FILE = "circuit.json";
-const CIRCUIT_MAX_BYTES = 2 * 1024 * 1024;
 const SKETCH_FILE_EXT = [".ino", ".h", ".hpp", ".cpp", ".c", ".cc", ".S"];
 
 const CLI_TIMEOUT_MS = 30000;
@@ -574,18 +572,12 @@ class CppSession extends Session {
         return this._sketchList();
 
       case "sketchSave": {
-        this._checkCircuit(params.circuit);
         const p = this._sketchPath(params.name);
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(
           p,
           JSON.stringify(
-            {
-              name: params.name,
-              files: params.files || {},
-              ...(params.circuit ? { circuit: params.circuit } : {}),
-              savedAt: Date.now(),
-            },
+            { name: params.name, files: params.files || {}, savedAt: Date.now() },
             null,
             2,
           ),
@@ -598,7 +590,7 @@ class CppSession extends Session {
         const p = this._sketchPath(params.name);
         if (!fs.existsSync(p)) throw new Error("sketch not found");
         const j = JSON.parse(fs.readFileSync(p, "utf8"));
-        return { name: j.name, files: j.files || {}, circuit: this._plainCircuit(j.circuit) };
+        return { name: j.name, files: j.files || {} };
       }
 
       case "sketchDelete": {
@@ -738,42 +730,6 @@ class CppSession extends Session {
       : dialog.showSaveDialog(opts);
   }
 
-  // Simulator circuit lives beside the sketch files as circuit.json. It is not
-  // a code file (not in SKETCH_FILE_EXT), so it never enters `files`.
-  // Saves: null/undefined = no circuit (and a stale circuit.json is removed);
-  // anything else must be a plain object <= 2 MB, else the save is rejected.
-  _checkCircuit(circuit) {
-    if (circuit == null) return null;
-    if (typeof circuit !== "object" || Array.isArray(circuit)) {
-      throw new Error("invalid circuit: must be an object");
-    }
-    const text = JSON.stringify(circuit);
-    if (Buffer.byteLength(text, "utf8") > CIRCUIT_MAX_BYTES) {
-      throw new Error("invalid circuit: too large (max 2 MB)");
-    }
-    return text;
-  }
-
-  _writeCircuit(dir, circuit) {
-    const text = this._checkCircuit(circuit);
-    const p = path.join(dir, CIRCUIT_FILE);
-    if (text) fs.writeFileSync(p, JSON.stringify(circuit, null, 2), "utf8");
-    else fs.rmSync(p, { force: true });
-  }
-
-  // Loads: anything invalid (not an object, array, corrupt) -> null, never throws.
-  _plainCircuit(c) {
-    return c && typeof c === "object" && !Array.isArray(c) ? c : null;
-  }
-
-  _parseCircuit(text) {
-    try {
-      return this._plainCircuit(JSON.parse(text));
-    } catch (_) {
-      return null;
-    }
-  }
-
   async _sketchOpenDisk() {
     const res = await this._showOpenDialog({
       title: "Open sketch folder",
@@ -800,18 +756,12 @@ class CppSession extends Session {
       else files[path.basename(n)] = content;
     }
     if (!mainName) files["code.ino"] = "";
-    let circuit = null;
-    const cp = path.join(dir, CIRCUIT_FILE);
-    if (fs.existsSync(cp) && fs.statSync(cp).size <= CIRCUIT_MAX_BYTES) {
-      circuit = this._parseCircuit(fs.readFileSync(cp, "utf8"));
-    }
-    return { name: folderName, files, circuit };
+    return { name: folderName, files };
   }
 
-  async _sketchSaveDisk({ name, files, circuit }) {
+  async _sketchSaveDisk({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
-    this._checkCircuit(circuit);
     const res = await this._showOpenDialog({
       title: "Choose a location to save the sketch",
       properties: ["openDirectory", "createDirectory"],
@@ -826,15 +776,13 @@ class CppSession extends Session {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
       fs.writeFileSync(path.join(target, outName), files[key], "utf8");
     }
-    this._writeCircuit(target, circuit);
     return { ok: true, dir: target };
   }
 
   // Export ke .zip (via `arduino-cli sketch archive`) dengan dialog Save.
-  async _sketchExportZip({ name, files, circuit }) {
+  async _sketchExportZip({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
-    this._checkCircuit(circuit);
     const save = await this._showSaveDialog({
       title: "Export sketch as .zip",
       defaultPath: `${safe}.zip`,
@@ -851,7 +799,6 @@ class CppSession extends Session {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
       fs.writeFileSync(path.join(tmp, outName), files[key], "utf8");
     }
-    this._writeCircuit(tmp, circuit);
     await this._runCli(
       this._cli(["sketch", "archive", tmp, save.filePath, "-f"]),
       CLI_TIMEOUT_MS,
@@ -880,22 +827,15 @@ class CppSession extends Session {
           `${folderName}.ino`.toLowerCase(),
       ) || inos[0];
     const files = {};
-    let circuit = null;
     for (const e of entries) {
       const base = path.basename(e.entryName);
-      if (base === CIRCUIT_FILE) {
-        if (e.header.size <= CIRCUIT_MAX_BYTES) {
-          circuit = this._parseCircuit(e.getData().toString("utf8"));
-        }
-        continue;
-      }
       if (!SKETCH_FILE_EXT.includes(path.extname(base))) continue;
       const text = e.getData().toString("utf8");
       if (main && e === main) files["code.ino"] = text;
       else files[base] = text;
     }
     if (!files["code.ino"]) files["code.ino"] = "";
-    return { name: folderName, files, circuit };
+    return { name: folderName, files };
   }
 
   _sketchList() {

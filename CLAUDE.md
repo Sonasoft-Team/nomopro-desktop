@@ -190,12 +190,14 @@ detected rather than bumped. For **Nomo Sim** (the Arduino Uno simulator in the 
 - `simBuild({ fqbn, files })` -> `{ hex, memory: null }`: compiles with the same `arduino-cli`,
   cores and libraries as Upload and returns the `.hex` text. Uno only; file names are validated
   (sketch extensions, max 32 files, 1 MB, `code.ino` required); a build never returns a stale hex.
-- Sketches carry the student's simulator circuit: a `circuit` field in named sketches, and
-  `circuit.json` beside the files for disk save/open and zip export/import (never in `files`,
-  so it isn't an editor tab or compiled). It's a plain object capped at 2 MB; saving with no
-  circuit removes a stale `circuit.json`.
+- Nomo Sim is a standalone window swap, not an overlay: `electronAPI.nomoSim` (preload) ->
+  `nomosim-open {lang}` (main.js; `lang` only `en`|`id`, loads `src/gui/nomokit-sim/index.html`, or
+  the dev server's copy), `nomosim-back` (`loadInitialPage()`), `nomosim-file-open` /
+  `nomosim-file-save` (`src/main/nomosim-files.js`: `.nomosim`, max 1 MB, tmp+rename writes; save
+  writes without a dialog only to paths this window's dialogs returned). Results: open ->
+  `{path,text}` | `null` | `{error}`; save -> `{path}` | `null` | `{error}`.
 Tests: `test/unit/cpp-sim-build.test.js` (includes a real `arduino-cli` compile, skipped when
-the CLI or the AVR core is missing) and `test/unit/cpp-sketch-circuit.test.js`.
+the CLI or the AVR core is missing).
 
 **Auxiliary windows — `src/auth`, `src/connection`, `src/update`.** These are plain static
 HTML/CSS/JS pages (Bootstrap-styled, Indonesian-language copy), not React/GUI-framework views —
