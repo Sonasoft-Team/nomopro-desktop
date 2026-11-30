@@ -65,19 +65,39 @@ done:
     ${EndIf}
 !macroend
 
-; Runs AFTER initMultiUser (installer.nsi .onInit), so it wins over the
-; per-user default $LOCALAPPDATA\Programs path. Fixes the dual-install bug:
-; perMachine:true forced PROGRAMFILES64 and left the old C:\Nomokit-Desktop
-; install behind. Path is now locked for every install/update.
+; Every install and update goes to C:\Nomokit-Desktop, for all Windows users.
+;
+; package.json nsis.perMachine=true removes the "Just me / All users" page.
+; That page's leave callback re-ran setInstallModePerUser/PerAllUsers AFTER
+; .onInit, overwriting this path with $LOCALAPPDATA\Programs\Nomokit-Desktop
+; ("Just me") or C:\Program Files\Nomokit-Desktop ("All users"), so installs
+; ended up in three different places. With perMachine nothing touches
+; $INSTDIR after .onInit, so this macro (which runs after initMultiUser) wins
+; for fresh installs, reinstalls, and silent/--updated updates alike.
+;
+; In all-users mode electron-builder's install section uninstalls the
+; previous HKLM install AND the previous HKCU (per-user) install, so old
+; copies in Program Files or LocalAppData\Programs are removed on upgrade.
 !macro customInit
     StrCpy $INSTDIR "C:\Nomokit-Desktop"
 !macroend
 
 !macro customInstall
+    ; The installer runs elevated, but the app runs as the normal user and
+    ; writes inside its own install dir (library sync into
+    ; resources\app\src\link\tools\Arduino\libraries, GUI/link updates into
+    ; resources\app\src) and into C:\NomokitData. Grant BUILTIN\Users
+    ; (SID S-1-5-32-545, locale-independent) Modify, inherited by every
+    ; file and subfolder, so those writes don't fail with EPERM.
+    CreateDirectory "C:\NomokitData"
+    nsExec::ExecToLog 'icacls "$INSTDIR" /grant *S-1-5-32-545:(OI)(CI)M /C /Q'
+    Pop $0
+    nsExec::ExecToLog 'icacls "C:\NomokitData" /grant *S-1-5-32-545:(OI)(CI)M /C /Q'
+    Pop $0
+
     ; Enable long path support for Arduino toolchain (avr-gcc, ld.exe)
     ; Windows 10 1607+ requires this key + longPathAware manifest.
-    ; Best-effort only: per-user installs run asInvoker without HKLM
-    ; rights, and a failed write must never abort install/update.
+    ; Best-effort: a failed write must never abort install/update.
     ClearErrors
     WriteRegDWORD HKLM "SYSTEM\CurrentControlSet\Control\FileSystem" "LongPathsEnabled" 1
     ClearErrors

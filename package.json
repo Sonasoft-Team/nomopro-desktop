@@ -83,6 +83,7 @@
     "nsis": {
       "artifactName": "Nomokit-Desktop-${version}.${ext}",
       "oneClick": false,
+      "perMachine": true,
       "uninstallDisplayName": "Nomokit-Desktop-uninstaller",
       "installerIcon": "src/assets/img/nomokit.ico",
       "shortcutName": "Nomokit-Desktop",

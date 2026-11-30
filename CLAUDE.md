@@ -94,6 +94,11 @@ once via `postinstall`, not on every package). `files` excludes `python`, `test`
 are case-sensitive). `python/`, `data/python-env` and `build/avr-core` are injected via
 `extraResources` so they land in `resourcesPath` rather than inside the asar-less app directory.
 Local Ultralytics/YOLO training output (`runs/`, `yolov8*.pt`) is gitignored so it can't ship.
+The Windows installer always installs to `C:\Nomokit-Desktop` for all users: `nsis.perMachine` is
+`true` and `build/installer.nsh` `customInit` sets the path. Keep `perMachine` — without it the
+"Just me / All users" page runs after `customInit` and resets the path to `%LOCALAPPDATA%\Programs`
+or `C:\Program Files` (where the app can't write its own library/GUI updates). `customInstall`
+grants `BUILTIN\Users` Modify on the install dir and `C:\NomokitData` for the same reason.
 
 ## Architecture
 
