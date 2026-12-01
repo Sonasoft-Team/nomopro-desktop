@@ -2,7 +2,8 @@
 node_modules/
 # Binary tools
 tools/
-firmwares/
+/firmwares/
+# src/link/firmwares IS tracked: the realtime/MicroPython images the link flashes (Upload error without them)
 dist/
 .openblockData/
 data/

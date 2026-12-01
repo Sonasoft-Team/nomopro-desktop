@@ -177,7 +177,11 @@ holds board-specific flashers (`arduino.js`, `microbit.js`, `micropython.js` for
 src/link/script/download-tools.js && node src/link/script/download-firmwares.js`) is nearly a
 byte-for-byte match of `nomo-link`'s own `fetch` script, and both repos share dependencies
 (`@abandonware/noble`, `serialport`, `download-github-release`, `js-yaml`) — strong evidence `src/link`
-is a direct port of `nomo-link`'s `link/` folder rather than an independent rewrite. `main.js` also
+is a direct port of `nomo-link`'s `link/` folder rather than an independent rewrite.
+The firmware images the link flashes (`arduino.js` `flashRealtimeFirmware`: Uno/Nano/ESP32 realtime + micro:bit
+firmata; `micropython.js` bundled MicroPython for ESP32/ESP8266/Pico) are **committed** in
+`src/link/firmwares/` — CI has no other source for them, and a build without them fails with
+"binary file not found". The root `/firmwares/` that `fetch:driver` downloads is a different, ignored folder. `main.js` also
 exposes separate `micropython-flash` / `micropython-upload` / `micropython-detect` IPC handlers that
 call `src/link/src/upload/micropython.js` directly (bypassing the WebSocket server) for the
 renderer's MicroPython flashing UI.
