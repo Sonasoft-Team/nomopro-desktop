@@ -15,6 +15,7 @@ const os = require("os");
 const ROOT = path.join(__dirname, "..");
 const TARGET = path.join(ROOT, "build", "avr-core");
 const PACKAGES_DST = path.join(TARGET, "packages");
+const AVR_CORE_VERSION = require("./avr-core-version");
 
 function dereferenceSymlinks(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,7 +46,15 @@ function main() {
     ? fs.readFileSync(platformFile, "utf8").trim()
     : null;
   const platformMatches = bundledPlatform === process.platform;
-  if (hasHardware && hasTools && platformMatches) {
+  const versionMatches = fs.existsSync(
+    path.join(avrHardwareDir, AVR_CORE_VERSION),
+  );
+  if (hasHardware && hasTools && platformMatches && !versionMatches) {
+    console.log(
+      `[prepare-avr-core] avr core at ${TARGET} is not the pinned ${AVR_CORE_VERSION} — regenerating.`,
+    );
+  }
+  if (hasHardware && hasTools && platformMatches && versionMatches) {
     console.log(
       `[prepare-avr-core] avr core already present at ${TARGET} for ${process.platform}, skipping regeneration.`,
     );
@@ -62,7 +71,7 @@ function main() {
     );
   }
 
-  console.log("[prepare-avr-core] Installing arduino:avr core…");
+  console.log(`[prepare-avr-core] Installing arduino:avr@${AVR_CORE_VERSION} core…`);
 
   // Determine arduino-cli path
   const isWin = process.platform === "win32";
@@ -73,7 +82,7 @@ function main() {
     console.error("[prepare-avr-core] ERROR: arduino-cli not found at", cli);
     console.error(
       "[prepare-avr-core] Either install arduino-cli locally at that path, " +
-        "or ensure build/avr-core/ (committed to git) is present so this step can be skipped.",
+        "or run this step on a machine that has it (build/avr-core is not in git).",
     );
     process.exit(1);
   }
@@ -103,7 +112,7 @@ board_manager:
 
   try {
     execSync(
-      `"${cli}" core install arduino:avr --config-file "${tmpCfgPath}"`,
+      `"${cli}" core install arduino:avr@${AVR_CORE_VERSION} --config-file "${tmpCfgPath}"`,
       {
         cwd: arduinoDir,
         stdio: "inherit",
@@ -150,6 +159,12 @@ board_manager:
     .filter((f) =>
       fs.statSync(path.join(destDir, "hardware/avr", f)).isDirectory(),
     );
+  if (versions.join(",") !== AVR_CORE_VERSION) {
+    console.error(
+      `[prepare-avr-core] ERROR: expected arduino:avr ${AVR_CORE_VERSION}, got ${versions.join(",") || "none"}`,
+    );
+    process.exit(1);
+  }
   fs.writeFileSync(
     path.join(TARGET, ".avr-version"),
     versions.join(",") || "unknown",

@@ -60,6 +60,11 @@ npm run deploy:mac / deploy:win / deploy:all   # same, plus -p always (publishes
   `scripts/install_arduino_cli.js` (bundles `arduino-cli`; the app needs it at runtime) →
   `prebuild:avr` → `prebuild:avr-core` (`scripts/prepare-avr-core.js`, into `build/avr-core`) →
   `install_python_payload.js` → `build-venv.js`. `prebuild:mac` is the same.
+- The bundled `arduino:avr` core is **pinned** in `scripts/avr-core-version.js` (1.8.6, avrdude 6.3):
+  1.8.7+ ship avrdude 8.0.0, with which Uno uploads write and then fail verification ("programmer
+  is not responding"). `build/avr-core` is generated, not in git. On start-up
+  `src/main/appdata.js` `extractBundledAvrCore` replaces any other installed `arduino:avr` version in
+  the Arduino data dir with the bundled one (other platforms/tools untouched).
 - `prebuild:avr` runs `arduino-cli core install arduino:avr --config-file arduino-cli.yaml` **only
   if** `src/link/tools/Arduino/arduino-cli.yaml` exists and the AVR core isn't already installed
   under its configured data dir. This needs `arduino-cli` on PATH and network access to Arduino's
