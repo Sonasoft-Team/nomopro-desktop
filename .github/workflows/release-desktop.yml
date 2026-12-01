@@ -29,6 +29,11 @@ on:
         description: "Exact version instead (e.g. 4.1.0); leave empty to use the bump"
         required: false
         default: ""
+      platforms:
+        description: "Installers to build (the other one can be added later with the Release workflow)"
+        type: choice
+        options: [all, windows, macos]
+        default: all
       dry_run:
         description: "Dry run: check and show the new version, change nothing"
         type: boolean
@@ -126,6 +131,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      platforms: ${{ inputs.platforms }}
     secrets: inherit
     permissions:
       contents: write

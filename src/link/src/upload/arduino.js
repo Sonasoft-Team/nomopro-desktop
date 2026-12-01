@@ -363,7 +363,10 @@ class Arduino {
       "../../firmwares/arduino",
       this._config.firmware,
     );
-    return this.flash(firmwarePath);
+    // No read-back verify for the prebuilt realtime image: on Uno boards the ~27 KB write
+    // completes, then the long read-back drops out part-way ("programmer is out of sync",
+    // resp=0x00) and the flash is reported as failed. Sketch uploads still verify.
+    return this.flash(firmwarePath, { skipVerify: true });
   }
 }
 

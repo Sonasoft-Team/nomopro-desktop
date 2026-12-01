@@ -90,7 +90,9 @@ npm run deploy:mac / deploy:win / deploy:all   # same, plus -p always (publishes
   plus `latest*.yml` to one **draft** Release. Publishing it (pre-release for testers, full release
   for everyone — `electron-updater` follows the latest full release) is a manual step on GitHub.
   macOS builds are not signed/notarized yet. `desktop-ci.yml` builds Windows on every push/PR to
-  `main` without publishing. Every job is capped at 30 minutes.
+  `main` without publishing. Both workflows take `platforms` (all / windows / macos): build one
+  platform first (e.g. while macOS runners are queued) and add the other later with Actions → **Release**
+  → Run workflow (an existing `tag` + `platforms`). Every job is capped at 30 minutes.
 
 Release-relevant `package.json` quirks worth knowing before touching the build config: `asar` is
 `false` and `npmRebuild` is `false` (native `@abandonware/noble`/`serialport` binaries are rebuilt
