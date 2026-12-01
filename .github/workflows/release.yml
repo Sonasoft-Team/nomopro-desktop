@@ -12,6 +12,20 @@ on:
         description: "Tag to build, e.g. v4.0.5"
         required: true
         type: string
+  # Rebuild an existing tag by hand, e.g. Windows only while macOS runners are queued.
+  # Build the other platform later the same way; its installers join the same release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v4.0.13"
+        required: true
+        type: string
+      platforms:
+        description: "Which installers to build"
+        required: true
+        default: all
+        type: choice
+        options: [all, windows, macos]
 
 permissions:
   contents: write
@@ -19,6 +33,7 @@ permissions:
 jobs:
   release-macos:
     name: Release macOS
+    if: ${{ inputs.platforms != 'windows' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -67,6 +82,8 @@ jobs:
   release-windows:
     name: Release Windows
     needs: release-macos
+    # Still after macOS when both are built (two jobs creating the draft at once can make two drafts).
+    if: ${{ !cancelled() && inputs.platforms != 'macos' && (needs.release-macos.result == 'success' || needs.release-macos.result == 'skipped') }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
