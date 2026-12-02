@@ -4,6 +4,7 @@ const axios = require("axios");
 const extract = require("extract-zip");
 const Downloader = require("nodejs-file-downloader");
 const logger = require("./logger");
+const libraryBundle = require("./library-bundle");
 const {
   getAppDataPath,
   getLocalLibJsonPath,
@@ -15,97 +16,52 @@ async function syncLibrary(appRoot) {
   try {
     // local (user-added) stays in AppData, survives reinstall
     const localDir = getAppDataPath("local");
-    // server libraries go where arduino-cli reads them (arduino.js:100)
+    // server libraries go where arduino-cli reads them (arduino.js `--libraries`)
     const librariesDir = path.join(appRoot, "src/link/tools/Arduino/libraries");
-    // version metadata in AppData, survives reinstall
+    // legacy version record in AppData; the marker inside librariesDir wins
     const versionPath = getLibraryVersionPath();
 
-    // Fallback to version "0" if file missing (fresh install / no migration)
-    let versionFile;
-    try {
-      versionFile = JSON.parse(fs.readFileSync(versionPath, "utf8"));
-    } catch (_) {
-      versionFile = { version: "0" };
-    }
-    const { data } = await axios.get("https://nomo-kit.com/api/check-update");
-    // Skip only if version matches AND libraries folder actually has content
-    const libExists =
-      fs.existsSync(librariesDir) && fs.readdirSync(librariesDir).length > 0;
-    if (data.version === versionFile.version && libExists) return;
-
-    fs.mkdirSync(localDir, { recursive: true });
-    fs.mkdirSync(librariesDir, { recursive: true });
-
-    // Download to isolated temp dir
-    const tempDir = path.join(appRoot, "src/link/tools/temp");
-    fs.mkdirSync(tempDir, { recursive: true });
-
-    const downloader = new Downloader({ url: data.url, directory: tempDir });
-    console.log("Downloading libraries from: " + data.url);
-    const { filePath, downloadStatus } = await downloader.download();
-    console.log("Download status: " + downloadStatus);
-    if (downloadStatus !== "COMPLETE") return;
-
-    // Stage extraction away from librariesDir
-    const stageDir = path.join(tempDir, "stage");
-    fs.mkdirSync(stageDir, { recursive: true });
-    await extract(filePath, { dir: stageDir });
-
-    // Extract inner zips, skip version marker zip
-    const versionZip = data.version + ".zip";
-    for (const name of fs.readdirSync(stageDir)) {
-      if (!name.endsWith(".zip")) continue;
-      if (name === versionZip) {
-        fs.unlinkSync(path.join(stageDir, name));
-        continue;
+    // Installers ship the bundle (scripts/fetch-libraries.js) with a version marker.
+    // Installs from before that only have the AppData record.
+    let installed = libraryBundle.readInstalledVersion(librariesDir);
+    if (!installed) {
+      try {
+        installed = JSON.parse(fs.readFileSync(versionPath, "utf8")).version;
+      } catch (_) {
+        installed = null;
       }
-      const p = path.join(stageDir, name);
-      await extract(p, { dir: stageDir });
-      fs.unlinkSync(p);
     }
+    const libExists = libraryBundle.hasLibraries(librariesDir);
 
-    // Atomic swap: rename old out, move new in, then delete old
-    const oldDir = path.join(tempDir, "old-libraries");
-    if (fs.existsSync(librariesDir)) {
-      fs.renameSync(librariesDir, oldDir);
-    }
-    try {
-      fs.renameSync(stageDir, librariesDir);
-    } catch (e) {
-      // Rollback: restore old libraries on failure
-      if (fs.existsSync(oldDir)) {
-        fs.renameSync(oldDir, librariesDir);
+    const latest = await libraryBundle.fetchLatestInfo();
+    let replaced = false;
+    if (latest.version !== installed || !libExists) {
+      const ok = await libraryBundle.installLibraryBundle({
+        version: latest.version,
+        url: latest.url,
+        librariesDir,
+        tempDir: path.join(appRoot, "src/link/tools/temp"),
+        log: (m) => logger.info("syncLibrary: " + m),
+      });
+      if (!ok) {
+        logger.warn("syncLibrary: download did not complete, keeping " + installed);
+        return;
       }
-      throw e;
-    }
-    // Cleanup old only after successful swap
-    if (fs.existsSync(oldDir)) {
-      fs.rmSync(oldDir, { recursive: true, force: true });
+      fs.writeFileSync(versionPath, JSON.stringify({ version: latest.version }));
+      logger.info("syncLibrary: installed libraries " + latest.version);
+      replaced = true;
     }
 
-    // Merge local overrides from AppData into librariesDir
+    // Local (user-added) libraries override the bundle. After a new bundle copy them all;
+    // otherwise add any missing (an installer that replaced the folder dropped them).
     if (fs.existsSync(localDir)) {
       for (const file of fs.readdirSync(localDir)) {
-        fs.cpSync(path.join(localDir, file), path.join(librariesDir, file), {
-          recursive: true,
-        });
+        const dest = path.join(librariesDir, file);
+        if (replaced || !fs.existsSync(dest)) {
+          fs.cpSync(path.join(localDir, file), dest, { recursive: true });
+        }
       }
     }
-
-    // Cleanup temp
-    try {
-      fs.rmSync(tempDir, {
-        recursive: true,
-        force: true,
-        maxRetries: 3,
-        retryDelay: 500,
-      });
-    } catch (e) {
-      logger.warn("temp cleanup failed: " + e.message);
-    }
-
-    // Only persist version field, not entire API response
-    fs.writeFileSync(versionPath, JSON.stringify({ version: data.version }));
   } catch (error) {
     logger.error("syncLibrary error: " + error.message);
   }

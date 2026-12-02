@@ -60,6 +60,12 @@ npm run deploy:mac / deploy:win / deploy:all   # same, plus -p always (publishes
   `scripts/install_arduino_cli.js` (bundles `arduino-cli`; the app needs it at runtime) →
   `prebuild:avr` → `prebuild:avr-core` (`scripts/prepare-avr-core.js`, into `build/avr-core`) →
   `install_python_payload.js` → `build-venv.js`. `prebuild:mac` is the same.
+- `scripts/fetch-libraries.js` (in `prebuild`) puts the Arduino library bundle nomo-kit.com serves
+  (`/api/check-update` → `V.x.y.z.zip`, a zip of per-library zips) into
+  `src/link/tools/Arduino/libraries`, the folder `arduino.js` compiles against, so installers ship it.
+  `src/main/library-bundle.js` does the install for it and for `sync.js` `syncLibrary`, and records the
+  version in `libraries/nomokit-library-version.json`; `syncLibrary` downloads only when the server's
+  version differs from that marker.
 - The bundled `arduino:avr` core is **pinned** in `scripts/avr-core-version.js` (1.8.6, avrdude 6.3):
   1.8.7+ ship avrdude 8.0.0, with which Uno uploads write and then fail verification ("programmer
   is not responding"). `build/avr-core` is generated, not in git. On start-up
