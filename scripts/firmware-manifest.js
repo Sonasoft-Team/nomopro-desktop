@@ -43,10 +43,25 @@ function build() {
 
 const want = build();
 if (process.argv.includes("--check")) {
-  const have = fs.existsSync(MANIFEST) ? fs.readFileSync(MANIFEST, "utf8") : "";
-  if (have !== want) {
+  // Compare contents, not text: a Windows checkout gives the JSON file CRLF line endings.
+  let have = { files: [] };
+  try {
+    have = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
+  } catch (_) {
+    // missing or unreadable: everything differs
+  }
+  const key = (f) => `${f.path} ${f.size} ${f.sha256}`;
+  const haveKeys = new Set(have.files.map(key));
+  const wantFiles = JSON.parse(want).files;
+  const wantKeys = new Set(wantFiles.map(key));
+  const diff = [
+    ...wantFiles.filter((f) => !haveKeys.has(key(f))).map((f) => "on disk: " + key(f)),
+    ...have.files.filter((f) => !wantKeys.has(key(f))).map((f) => "in manifest: " + key(f)),
+  ];
+  if (diff.length) {
     console.error(
-      "src/main/firmware-manifest.json does not match src/link/firmwares — run: node scripts/firmware-manifest.js",
+      "src/main/firmware-manifest.json does not match src/link/firmwares — run: node scripts/firmware-manifest.js\n  " +
+        diff.join("\n  "),
     );
     process.exit(1);
   }
