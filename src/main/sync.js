@@ -11,57 +11,73 @@ const {
   getLibraryVersionPath,
 } = require("./appdata");
 
+function librariesDirOf(appRoot) {
+  // server libraries go where arduino-cli reads them (arduino.js `--libraries`)
+  return path.join(appRoot, "src/link/tools/Arduino/libraries");
+}
+
+/** Version of the library bundle in the app, or null if unknown. */
+function installedLibraryVersion(appRoot) {
+  // Installers ship the bundle (scripts/fetch-libraries.js) with a version marker.
+  // Installs from before that only have the AppData record.
+  const marked = libraryBundle.readInstalledVersion(librariesDirOf(appRoot));
+  if (marked) return marked;
+  try {
+    return JSON.parse(fs.readFileSync(getLibraryVersionPath(), "utf8")).version;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Bring the Arduino library bundle up to the server's version (or reinstall it with
+ * force) and re-add the user's local libraries. Throws on failure.
+ * @returns {Promise<{version: string, replaced: boolean}>}
+ */
+async function updateLibraries(appRoot, { force = false, log } = {}) {
+  log = log || ((m) => logger.info("syncLibrary: " + m));
+  // local (user-added) stays in AppData, survives reinstall
+  const localDir = getAppDataPath("local");
+  const librariesDir = librariesDirOf(appRoot);
+  const installed = installedLibraryVersion(appRoot);
+  const libExists = libraryBundle.hasLibraries(librariesDir);
+
+  const latest = await libraryBundle.fetchLatestInfo();
+  let replaced = false;
+  if (force || latest.version !== installed || !libExists) {
+    const ok = await libraryBundle.installLibraryBundle({
+      version: latest.version,
+      url: latest.url,
+      librariesDir,
+      tempDir: path.join(appRoot, "src/link/tools/temp"),
+      log,
+    });
+    if (!ok) throw new Error("library download did not complete");
+    fs.writeFileSync(
+      getLibraryVersionPath(),
+      JSON.stringify({ version: latest.version }),
+    );
+    log("installed libraries " + latest.version);
+    replaced = true;
+  }
+
+  // Local (user-added) libraries override the bundle. After a new bundle copy them all;
+  // otherwise add any missing (an installer that replaced the folder dropped them).
+  if (fs.existsSync(localDir)) {
+    for (const file of fs.readdirSync(localDir)) {
+      const dest = path.join(librariesDir, file);
+      if (replaced || !fs.existsSync(dest)) {
+        fs.cpSync(path.join(localDir, file), dest, { recursive: true });
+      }
+    }
+  }
+  return { version: latest.version, replaced };
+}
+
 async function syncLibrary(appRoot) {
   logger.info("Syncing library");
   try {
-    // local (user-added) stays in AppData, survives reinstall
-    const localDir = getAppDataPath("local");
-    // server libraries go where arduino-cli reads them (arduino.js `--libraries`)
-    const librariesDir = path.join(appRoot, "src/link/tools/Arduino/libraries");
-    // legacy version record in AppData; the marker inside librariesDir wins
-    const versionPath = getLibraryVersionPath();
-
-    // Installers ship the bundle (scripts/fetch-libraries.js) with a version marker.
-    // Installs from before that only have the AppData record.
-    let installed = libraryBundle.readInstalledVersion(librariesDir);
-    if (!installed) {
-      try {
-        installed = JSON.parse(fs.readFileSync(versionPath, "utf8")).version;
-      } catch (_) {
-        installed = null;
-      }
-    }
-    const libExists = libraryBundle.hasLibraries(librariesDir);
-
-    const latest = await libraryBundle.fetchLatestInfo();
-    let replaced = false;
-    if (latest.version !== installed || !libExists) {
-      const ok = await libraryBundle.installLibraryBundle({
-        version: latest.version,
-        url: latest.url,
-        librariesDir,
-        tempDir: path.join(appRoot, "src/link/tools/temp"),
-        log: (m) => logger.info("syncLibrary: " + m),
-      });
-      if (!ok) {
-        logger.warn("syncLibrary: download did not complete, keeping " + installed);
-        return;
-      }
-      fs.writeFileSync(versionPath, JSON.stringify({ version: latest.version }));
-      logger.info("syncLibrary: installed libraries " + latest.version);
-      replaced = true;
-    }
-
-    // Local (user-added) libraries override the bundle. After a new bundle copy them all;
-    // otherwise add any missing (an installer that replaced the folder dropped them).
-    if (fs.existsSync(localDir)) {
-      for (const file of fs.readdirSync(localDir)) {
-        const dest = path.join(librariesDir, file);
-        if (replaced || !fs.existsSync(dest)) {
-          fs.cpSync(path.join(localDir, file), dest, { recursive: true });
-        }
-      }
-    }
+    await updateLibraries(appRoot);
   } catch (error) {
     logger.error("syncLibrary error: " + error.message);
   }
@@ -193,4 +209,10 @@ function syncLink(win, appRoot, windowUpdate) {
   });
 }
 
-module.exports = { syncLibrary, syncGui, syncLink };
+module.exports = {
+  syncLibrary,
+  updateLibraries,
+  installedLibraryVersion,
+  syncGui,
+  syncLink,
+};

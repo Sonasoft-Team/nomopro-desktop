@@ -395,6 +395,35 @@ try {
   exitCode = 1;
 }
 
+// Upload components: firmware manifest in sync with src/link/firmwares, checker loads
+console.log("\n--- Upload components checks ---");
+try {
+  const r = spawnSync(
+    process.execPath,
+    [path.join(ROOT, "scripts", "firmware-manifest.js"), "--check"],
+    { encoding: "utf8", cwd: ROOT },
+  );
+  require("assert").equal(r.status, 0, (r.stderr || r.stdout).trim());
+  const components = require("../src/main/components");
+  require("assert").equal(typeof components.checkComponents, "function");
+  require("assert").equal(typeof components.repairComponents, "function");
+  require("assert").deepEqual(
+    components.badFirmware(ROOT).map((f) => f.path),
+    [],
+    "every manifest firmware must be present and match",
+  );
+  require("assert").ok(
+    fs.readFileSync(path.join(ROOT, "src/main/menu.js"), "utf8").includes(
+      "checkUploadComponents",
+    ),
+    "menu.js must offer Check Upload Components",
+  );
+  console.log("  \u2713 Upload components checks passed");
+} catch (e) {
+  console.error("  \u2717 Upload components checks failed:", e.message);
+  exitCode = 1;
+}
+
 // 6. Check bundled Python (smoke)
 console.log("\n--- Bundled Python check ---");
 const pyResult = spawnSync(

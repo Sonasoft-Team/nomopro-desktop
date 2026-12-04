@@ -124,6 +124,68 @@ async function showInstalledCores(appRoot) {
   });
 }
 
+async function checkUploadComponents(appRoot, app) {
+  const { checkComponents, repairComponents } = require("./components");
+  const win = require("electron").BrowserWindow.getFocusedWindow();
+  let results;
+  try {
+    results = await checkComponents({ appRoot });
+  } catch (e) {
+    logger.error("checkComponents: " + e.message);
+    dialog.showMessageBox(win, {
+      type: "error",
+      title: "Check Upload Components",
+      message: "Gagal memeriksa komponen: " + e.message,
+    });
+    return;
+  }
+  const lines = results.map(
+    (r) => `${r.ok ? "\u2713" : "\u2717"}  ${r.label}\n      ${r.detail}`,
+  );
+  const fixable = results.filter((r) => !r.ok && r.canRepair).map((r) => r.id);
+  const broken = results.filter((r) => !r.ok && !r.canRepair);
+  const allOk = results.every((r) => r.ok);
+  const repairableIds = results.filter((r) => r.canRepair).map((r) => r.id);
+
+  let message;
+  if (allOk) message = "Semua komponen upload lengkap.";
+  else if (fixable.length) message = "Ada komponen yang belum lengkap.";
+  else message = "Ada komponen yang tidak bisa diunduh otomatis.";
+  const detail =
+    lines.join("\n\n") +
+    (broken.length
+      ? "\n\nInstall ulang Nomokit untuk memperbaiki: " +
+        broken.map((r) => r.label).join(", ")
+      : "");
+
+  const buttons = fixable.length
+    ? ["Unduh yang Kurang", "Tutup"]
+    : ["Tutup", "Unduh Ulang Semua"];
+  const { response } = await dialog.showMessageBox(win, {
+    type: allOk ? "info" : "warning",
+    title: "Check Upload Components",
+    message,
+    detail,
+    buttons,
+    defaultId: 0,
+    cancelId: fixable.length ? 1 : 0,
+    noLink: true,
+  });
+  const label = buttons[response];
+  if (label !== "Unduh yang Kurang" && label !== "Unduh Ulang Semua") return;
+
+  const force = label === "Unduh Ulang Semua";
+  const emitter = new EventEmitter();
+  showArduinoUpdateWindow({ emitter });
+  repairComponents({
+    appRoot,
+    appVersion: app.getVersion(),
+    ids: force ? repairableIds : fixable,
+    force,
+    emitter,
+  });
+}
+
 let _authWatching = false;
 
 function setMenu({ win, appRoot, app }) {
@@ -222,6 +284,11 @@ function setMenu({ win, appRoot, app }) {
               click: () => showInstalledCores(appRoot),
             },
           ],
+        },
+        { type: "separator" },
+        {
+          label: "Check Upload Components\u2026",
+          click: () => checkUploadComponents(appRoot, app),
         },
       ],
     },

@@ -1,0 +1,54 @@
+{
+  "files": [
+    {
+      "path": "arduino/ESP32Realtime.ino.bin",
+      "size": 1128256,
+      "sha256": "61f9bd1a8590625d8edb37f41b0452a73e77a0f9d69c3917ef7a1e7ac6c463dc"
+    },
+    {
+      "path": "arduino/ESP32Realtime.ino.bootloader.bin",
+      "size": 18960,
+      "sha256": "80d3b6935b828739c3d68d3c72b256d524f0d73464f210a1c90889ded139ef55"
+    },
+    {
+      "path": "arduino/ESP32Realtime.ino.elf",
+      "size": 9516444,
+      "sha256": "be373f27db91ed85c02edc1d6c9082cf7295d9b84848f8129dc9d2c7db623672"
+    },
+    {
+      "path": "arduino/ESP32Realtime.ino.partitions.bin",
+      "size": 3072,
+      "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
+    },
+    {
+      "path": "arduino/arduinoNanoRealtime.ino.eightanaloginputs.hex",
+      "size": 74832,
+      "sha256": "55ab5856c2c1145d89b823a3a348bf027c6c2039de5d1fe3d9c9dc936241a6de"
+    },
+    {
+      "path": "arduino/arduinoUnoRealtime.ino.standard.hex",
+      "size": 76669,
+      "sha256": "ec62f77454e4fbd9e940fb0418f48032e6193ffb824414c491f4e70348215001"
+    },
+    {
+      "path": "arduino/microbit-firmata-v1.3.1.hex",
+      "size": 542451,
+      "sha256": "649aa8d46d78fe7f73dff733992d89bd236cf0ef97344ce5c8a0cc574dc46600"
+    },
+    {
+      "path": "micropython/ESP32_GENERIC-20260406-v1.28.0.bin",
+      "size": 1760192,
+      "sha256": "cd7820d02c35d34dd403b44263129c6a511b350aea8446c229890753fe240784"
+    },
+    {
+      "path": "micropython/ESP8266_GENERIC-20260406-v1.28.0.bin",
+      "size": 641356,
+      "sha256": "8011a23c9df5ad93540ea72e2806a9c0e64f3014100cc44e91bee032b8e3dae5"
+    },
+    {
+      "path": "micropython/RPI_PICO-20240105-v1.22.1.uf2",
+      "size": 649728,
+      "sha256": "d859348c97e770e7fdf815f360d679a961a1c2360f7159cbcd7137d2d06339c4"
+    }
+  ]
+}

@@ -297,12 +297,28 @@ function listDirs(dir) {
   }
 }
 
+/** Bundled tool dirs (packages/arduino/tools/<tool>/<ver>) the data dir lacks. */
+function missingAvrTools(srcPackages, destPackages) {
+  const srcTools = path.join(srcPackages, "arduino", "tools");
+  const destTools = path.join(destPackages, "arduino", "tools");
+  const missing = [];
+  for (const tool of listDirs(srcTools)) {
+    for (const ver of listDirs(path.join(srcTools, tool))) {
+      if (!fs.existsSync(path.join(destTools, tool, ver))) {
+        missing.push(tool + "@" + ver);
+      }
+    }
+  }
+  return missing;
+}
+
 /**
  * Data dir that already has packages: make its arduino:avr the bundled version.
  * Installs from before the core was pinned (scripts/avr-core-version.js) got the
  * newest arduino:avr (1.8.7+, avrdude 8) on first run and keep it forever otherwise.
- * Copies the bundled platform and any missing tool versions first, then removes
- * the other arduino:avr versions. Other platforms and tools are left alone.
+ * Copies any missing bundled tool versions and, when the platform differs, the bundled
+ * platform, then removes the other arduino:avr versions. Other platforms and tools are
+ * left alone.
  * @param {string} srcPackages bundled packages dir
  * @param {string} destPackages data dir packages
  */
@@ -312,22 +328,22 @@ function syncBundledAvrCore(srcPackages, destPackages) {
   const bundled = listDirs(srcAvr);
   const installed = listDirs(destAvr);
   if (!bundled.length) return;
+
+  const srcTools = path.join(srcPackages, "arduino", "tools");
+  const destTools = path.join(destPackages, "arduino", "tools");
+  for (const t of missingAvrTools(srcPackages, destPackages)) {
+    const [tool, ver] = t.split("@");
+    fs.cpSync(path.join(srcTools, tool, ver), path.join(destTools, tool, ver), {
+      recursive: true,
+    });
+    logger.info("appdata: restored arduino tool " + t);
+  }
+
   if (bundled.join(",") === installed.join(",")) {
     logger.info(
       "appdata: arduino:avr " + bundled.join(",") + " already installed",
     );
     return;
-  }
-
-  const srcTools = path.join(srcPackages, "arduino", "tools");
-  const destTools = path.join(destPackages, "arduino", "tools");
-  for (const tool of listDirs(srcTools)) {
-    for (const ver of listDirs(path.join(srcTools, tool))) {
-      const dest = path.join(destTools, tool, ver);
-      if (!fs.existsSync(dest)) {
-        fs.cpSync(path.join(srcTools, tool, ver), dest, { recursive: true });
-      }
-    }
   }
   for (const ver of bundled) {
     fs.cpSync(path.join(srcAvr, ver), path.join(destAvr, ver), {
@@ -348,18 +364,11 @@ function syncBundledAvrCore(srcPackages, destPackages) {
 }
 
 /**
- * Extract bundled avr-core from installer resources to AppData on first run,
- * and on later runs keep the installed arduino:avr at the bundled version.
- * After this, arduino-cli can find packages at the data dir configured in yaml.
+ * The installer's bundled arduino:avr packages dir (extraResources avr-core), or
+ * build/avr-core when unpackaged. null when there is none.
  * @param {string} appRoot
  */
-function extractBundledAvrCore(appRoot) {
-  const dataDir = getArduinoDataPath();
-  const destPackages = path.join(dataDir, "packages");
-
-  let srcDir = null;
-
-  // Packaged app: look in extraResources
+function findBundledAvrPackages(appRoot) {
   try {
     const { app: electronApp } = require("electron");
     if (electronApp.isPackaged) {
@@ -369,23 +378,61 @@ function extractBundledAvrCore(appRoot) {
       ];
       for (const c of candidates) {
         const pkg = path.join(c, "packages");
-        if (fs.existsSync(pkg)) {
-          srcDir = pkg;
-          break;
-        }
+        if (fs.existsSync(pkg)) return pkg;
       }
     }
   } catch (_) {
     // ignore
   }
+  const devPkg = path.join(appRoot, "build", "avr-core", "packages");
+  return fs.existsSync(devPkg) ? devPkg : null;
+}
 
-  // Dev/unpacked: check build/avr-core
+/**
+ * Is the Arduino data dir's arduino:avr the bundled one, with all its tools?
+ * @param {string} appRoot
+ * @returns {{ok: boolean, bundled: string[], installed: string[], missingTools: string[], hasBundle: boolean}}
+ */
+function avrCoreStatus(appRoot) {
+  const srcDir = findBundledAvrPackages(appRoot);
+  const destPackages = getArduinoDataPath("packages");
+  const installed = listDirs(
+    path.join(destPackages, "arduino", "hardware", "avr"),
+  );
   if (!srcDir) {
-    const devPkg = path.join(appRoot, "build", "avr-core", "packages");
-    if (fs.existsSync(devPkg)) {
-      srcDir = devPkg;
-    }
+    return {
+      ok: installed.length > 0,
+      bundled: [],
+      installed,
+      missingTools: [],
+      hasBundle: false,
+    };
   }
+  const bundled = listDirs(path.join(srcDir, "arduino", "hardware", "avr"));
+  const missingTools = missingAvrTools(srcDir, destPackages);
+  return {
+    ok:
+      bundled.length > 0 &&
+      bundled.join(",") === installed.join(",") &&
+      missingTools.length === 0,
+    bundled,
+    installed,
+    missingTools,
+    hasBundle: true,
+  };
+}
+
+/**
+ * Extract bundled avr-core from installer resources to AppData on first run,
+ * and on later runs keep the installed arduino:avr at the bundled version.
+ * After this, arduino-cli can find packages at the data dir configured in yaml.
+ * @param {string} appRoot
+ */
+function extractBundledAvrCore(appRoot) {
+  const dataDir = getArduinoDataPath();
+  const destPackages = path.join(dataDir, "packages");
+
+  const srcDir = findBundledAvrPackages(appRoot);
 
   if (!srcDir) {
     logger.warn(
@@ -525,5 +572,6 @@ module.exports = {
   mergeArduinoDataRoot,
   migrateArduinoData,
   extractBundledAvrCore,
+  avrCoreStatus,
   ensureArduinoCliConfig,
 };

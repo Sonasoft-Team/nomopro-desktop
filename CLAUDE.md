@@ -164,7 +164,8 @@ narrower bridge used only by the Arduino-tools update popup window.
 | `link.js` | Boots the embedded `OpenBlockLink` WebSocket server (see below) and triggers a first-run/needed Arduino toolchain update via `arduino-updater.js` + `arduino-update-window.js`. |
 | `arduino-updater.js` | Runs `update.sh`/`update.bat` inside `src/link/tools/Arduino` (first-time AVR core bootstrap) and generic `arduino-cli core install/uninstall` actions, streaming line-by-line progress via an `EventEmitter`. |
 | `arduino-update-window.js` | A small always-on-top `BrowserWindow` (using `preload-update.js`) that renders that progress stream and blocks closing until the operation finishes. |
-| `menu.js` | Builds the native app menu: install/uninstall extra Arduino cores (ESP32/ESP8266/Nano 33 BLE/Uno R4), manage local `.zip` libraries, "Check Update" (re-runs `sync.js`), "Masuk" (logged out) / "Keluar" (logged in, rebuilt on `auth.onChange`), Exit. |
+| `menu.js` | Builds the native app menu: install/uninstall extra Arduino cores (ESP32/ESP8266/Nano 33 BLE/Uno R4), manage local `.zip` libraries, "Check Update" (re-runs `sync.js`), Tools → "Check Upload Components…" (`components.js`), "Masuk" (logged out) / "Keluar" (logged in, rebuilt on `auth.onChange`), Exit. |
+| `components.js` | Tools → "Check Upload Components…": checks firmware images (against `firmware-manifest.json`), the Arduino library bundle, the bundled `arduino:avr` core + tools and `arduino-cli`, and on request re-downloads/restores what is missing — firmware from this repo at tag `v<app version>`, libraries via `sync.js` `updateLibraries`, the core from the installer's `avr-core` — reporting through `arduino-update-window.js`. |
 | `pip-manager.js` | Per-user Python virtualenv lifecycle (bootstrap, install/uninstall/list/show packages, wheel cache) with a mutex so concurrent pip operations queue rather than race. |
 | `project-deps.js` | Per-project `requirements.txt` snapshot: generate/install/import/export/diff, keyed by a sanitized `projectId`. |
 | `safe-install.js` | Classifies pip packages as "safe" (pure-Python, from a large hardcoded allowlist) vs "risky" (native build required) and gates installs behind a warning/preflight check. |
@@ -194,7 +195,10 @@ is a direct port of `nomo-link`'s `link/` folder rather than an independent rewr
 The firmware images the link flashes (`arduino.js` `flashRealtimeFirmware`: Uno/Nano/ESP32 realtime + micro:bit
 firmata; `micropython.js` bundled MicroPython for ESP32/ESP8266/Pico) are **committed** in
 `src/link/firmwares/` — CI has no other source for them, and a build without them fails with
-"binary file not found". The root `/firmwares/` that `fetch:driver` downloads is a different, ignored folder. `main.js` also
+"binary file not found". The root `/firmwares/` that `fetch:driver` downloads is a different, ignored folder.
+After changing anything in `src/link/firmwares`, run `node scripts/firmware-manifest.js` (the smoke
+test fails otherwise); `.gitattributes` keeps those files byte-exact (`binary`) so the checksums hold
+on Windows checkouts too. `main.js` also
 exposes separate `micropython-flash` / `micropython-upload` / `micropython-detect` IPC handlers that
 call `src/link/src/upload/micropython.js` directly (bypassing the WebSocket server) for the
 renderer's MicroPython flashing UI.
