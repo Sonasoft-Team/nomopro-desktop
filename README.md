@@ -12,11 +12,28 @@ Quick start (development):
 npm install
 ```
 
-2. Start the app
+2. Install the IDE (`src/gui` is not in git). Either the released build pinned in `gui.lock.json`:
 
 ```bash
-npm start
+npm run fetch:gui
 ```
+
+or, to test an unreleased family build (e.g. Nomo Sim work), build it in `nomopro-mono` and install
+that folder:
+
+```bash
+npm run fetch:gui -- --local ../nomopro-mono/openblock-gui/build
+```
+
+3. Start the app with the IDE you just installed:
+
+```bash
+npm run start:gui
+```
+
+Plain `npm start` loads the IDE from the GUI dev server on `http://127.0.0.1:8601` instead (start it
+with `npm start` in `nomopro-mono/openblock-gui`), where the embedded Nomo C++ editor and the Nomo Sim
+card (which swaps the window to the simulator) can't load. See `CLAUDE.md` for details.
 
 API exposed to renderer (via preload):
 
@@ -24,6 +41,12 @@ API exposed to renderer (via preload):
 - `window.openblockDesktopPython.runPythonCode(code)` — invoke, returns `{ exitCode, stdout, stderr, commands }`
 - `window.openblockDesktopPython.stopPythonCode()` — invoke, stops running process
 - `electronAPI.on(channel, handler)` — subscribe to events; renderer can listen to `openblock-python-stdout` and `openblock-python-stderr` for live streaming.
+- `electronAPI.nomoSim.open({ lang })` — swap the window to Nomo Sim (`lang` is `en` or `id`)
+- `electronAPI.nomoSim.backToMenu()` — swap back to the landing page (reloads the GUI)
+- `electronAPI.nomoSim.openFile()` — `.nomosim` open dialog; resolves `{ path, text }`, `null` (cancelled) or `{ error }`
+- `electronAPI.nomoSim.saveFile({ path, suggestedName, text })` — save a `.nomosim`; resolves `{ path }`, `null` or `{ error }`
+
+The `nomoSim` calls are accepted from the main frame only. That check is defence in depth, not an isolation boundary (a same-origin iframe could in principle reach `window.top`).
 
 ## Creating a Release
 

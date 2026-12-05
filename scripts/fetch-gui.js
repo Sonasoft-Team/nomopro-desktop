@@ -9,6 +9,13 @@
  *   node scripts/fetch-gui.js            download, verify, install
  *   node scripts/fetch-gui.js --check    also require nomo-kit.com's update API to announce the
  *                                        same GUI version to this app version (release builds)
+ *   node scripts/fetch-gui.js --local <dir>
+ *                                        install an UNRELEASED local family build instead, e.g.
+ *                                        ../nomopro-mono/openblock-gui/build after
+ *                                        nomopro-mono/scripts/build-family.sh. For testing only:
+ *                                        no download or checksum, and src/version.json is left
+ *                                        alone so the app does not offer to "update" over it.
+ *                                        Refuses to run together with --check (release builds).
  *
  * What it does:
  *   1. reads gui.lock.json -> { family_repo, family }
@@ -42,10 +49,53 @@ const VERSION_FILE = path.join(ROOT, "src", "version.json");
 const UPDATE_API = "https://nomo-kit.com/api/check-update-dektop";
 
 const CHECK = process.argv.includes("--check");
+const LOCAL_AT = process.argv.indexOf("--local");
+const LOCAL = LOCAL_AT === -1 ? null : process.argv[LOCAL_AT + 1] || "";
+
+// Every family build must carry these; a missing drop-in means a broken GUI (dead iframes).
+const REQUIRED = [
+  "index.html",
+  "manifest.json",
+  "nomokitjr/index.html",
+  "nomokit-ml/index.html",
+  "nomokit-cpp/index.html",
+  "nomokit-sim/index.html",
+];
 
 function fail(msg) {
   console.error("fetch-gui: " + msg);
   process.exit(1);
+}
+
+function checkRequired(dir, where, { manifest = true } = {}) {
+  for (const f of REQUIRED) {
+    if (f === "manifest.json" && !manifest) continue;
+    if (!fs.existsSync(path.join(dir, f))) fail(`${f} missing from ${where}`);
+  }
+}
+
+// Replace src/gui with `dir`, refresh nomokitjr/, and print the manifest's source SHAs.
+function install(dir) {
+  fs.rmSync(GUI_DIR, { recursive: true, force: true });
+  fs.cpSync(dir, GUI_DIR, { recursive: true });
+  fs.rmSync(JR_DIR, { recursive: true, force: true });
+  fs.cpSync(path.join(GUI_DIR, "nomokitjr"), JR_DIR, { recursive: true });
+  const manifestFile = path.join(GUI_DIR, "manifest.json");
+  if (!fs.existsSync(manifestFile)) return; // local builds: only the release workflow writes it
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  for (const [k, v] of Object.entries(manifest.sources || {})) console.log(`  ${k.padEnd(20)} ${v}`);
+}
+
+function installLocal() {
+  if (CHECK) fail("--local cannot be combined with --check: release builds must install a published release");
+  if (!LOCAL) fail("--local needs a directory, e.g. --local ../nomopro-mono/openblock-gui/build");
+  const dir = path.resolve(process.cwd(), LOCAL);
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) fail(`--local: ${dir} is not a directory`);
+  if (path.resolve(dir) === path.resolve(GUI_DIR)) fail("--local: source is src/gui itself");
+  checkRequired(dir, dir, { manifest: false }); // manifest.json is written only by the release workflow
+  console.log(`fetch-gui: installing LOCAL build from ${dir} (not a release; src/version.json unchanged)`);
+  install(dir);
+  console.log("fetch-gui: installed local build into src/gui and nomokitjr/");
 }
 
 function token() {
@@ -72,6 +122,8 @@ function sha256(file) {
 }
 
 async function main() {
+  if (LOCAL !== null) return installLocal();
+
   const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "gui.lock.json"), "utf8"));
   const { family_repo: repo, family: tag } = lock;
   if (!repo || !tag) fail("gui.lock.json needs family_repo and family");
@@ -116,24 +168,16 @@ async function main() {
 
     const unpacked = path.join(tmp, "gui");
     await extract(path.join(tmp, "gui.zip"), { dir: unpacked });
-    for (const f of ["index.html", "manifest.json", "nomokitjr/index.html", "nomokit-ml/index.html", "nomokit-cpp/index.html"]) {
-      if (!fs.existsSync(path.join(unpacked, f))) fail(`${f} missing from gui.zip`);
-    }
+    checkRequired(unpacked, "gui.zip");
 
-    fs.rmSync(GUI_DIR, { recursive: true, force: true });
-    fs.cpSync(unpacked, GUI_DIR, { recursive: true });
-    fs.rmSync(JR_DIR, { recursive: true, force: true });
-    fs.cpSync(path.join(GUI_DIR, "nomokitjr"), JR_DIR, { recursive: true });
+    console.log(`fetch-gui: installed ${tag} into src/gui and nomokitjr/`);
+    install(unpacked);
 
     const version = JSON.parse(fs.readFileSync(VERSION_FILE, "utf8"));
     if (version.gui !== tag) {
       version.gui = tag;
       fs.writeFileSync(VERSION_FILE, JSON.stringify(version, null, 2) + "\n");
     }
-
-    const manifest = JSON.parse(fs.readFileSync(path.join(GUI_DIR, "manifest.json"), "utf8"));
-    console.log(`fetch-gui: installed ${tag} into src/gui and nomokitjr/`);
-    for (const [k, v] of Object.entries(manifest.sources || {})) console.log(`  ${k.padEnd(20)} ${v}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

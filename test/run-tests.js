@@ -87,6 +87,51 @@ try {
     mainSource.includes("nomopro-python-version"),
     "main.js must register nomopro-python-version handler",
   );
+  // `npm run start:gui`: an unpackaged app can load the installed src/gui (file://) instead of
+  // the GUI dev server, and never a packaged one by accident.
+  require("assert").ok(
+    /USE_LOCAL_GUI\s*=\s*!app\.isPackaged\s*&&\s*process\.argv\.includes\("--local-gui"\)/.test(mainSource),
+    "main.js must gate --local-gui on !app.isPackaged",
+  );
+  require("assert").ok(
+    /if \(app\.isPackaged \|\| USE_LOCAL_GUI\)[\s\S]{0,200}loadFile\(path\.join\(__dirname, "\/src\/gui\/index\.html"\)\)/.test(mainSource),
+    "main.js must loadFile src/gui when packaged or --local-gui",
+  );
+  require("assert").strictEqual(
+    JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts["start:gui"],
+    "electron . --local-gui",
+    "package.json must have the start:gui script",
+  );
+
+  // Nomo Sim standalone window: the four IPC channels, lang validation, the bundled page,
+  // and the Leave/Stay dialog for unsaved changes.
+  for (const ch of ["nomosim-open", "nomosim-back", "nomosim-file-open", "nomosim-file-save"]) {
+    require("assert").ok(
+      mainSource.includes(`"${ch}"`),
+      `main.js must register the ${ch} channel`,
+    );
+  }
+  require("assert").ok(
+    mainSource.includes("isMainFrameSender(event, win)") &&
+      (mainSource.match(/fromMainWindow\(event\)/g) || []).length >= 4,
+    "main.js nomosim handlers must all check the sender is the main frame",
+  );
+  require("assert").ok(
+    mainSource.includes("swallowAbortedNav(loadInitialPage({ direct: true }))"),
+    "main.js nomosim-back must load directly and tolerate an aborted navigation",
+  );
+  require("assert").ok(
+    mainSource.includes("nomokit-sim/index.html"),
+    "main.js nomosim-open must load nomokit-sim/index.html",
+  );
+  require("assert").ok(
+    /lang === "id" \? "id" : "en"/.test(mainSource),
+    "main.js nomosim-open must validate lang to en|id",
+  );
+  require("assert").ok(
+    /will-prevent-unload[\s\S]{0,600}buttons: \["Keluar", "Batal"\],\s*defaultId: 1/.test(mainSource),
+    "main.js must show the Keluar/Batal dialog (default Batal) on will-prevent-unload",
+  );
 
   // Verify preload.js has the right API contracts
   const preloadSource = fs.readFileSync(path.join(ROOT, "preload.js"), "utf8");
@@ -97,6 +142,10 @@ try {
   require("assert").ok(
     preloadSource.includes("nomoproDesktopPython"),
     "preload.js must expose nomoproDesktopPython",
+  );
+  require("assert").ok(
+    /nomoSim:\s*\{[\s\S]*?open:[\s\S]*?backToMenu:[\s\S]*?openFile:[\s\S]*?saveFile:/.test(preloadSource),
+    "preload.js must expose nomoSim.open/backToMenu/openFile/saveFile",
   );
   require("assert").ok(
     preloadSource.includes("fileStorage"),
@@ -269,6 +318,60 @@ if (fs.existsSync(MOCHA)) {
   }
 } else {
   console.log("  ⚠ mocha not found, skipping Python stdin guard tests");
+}
+
+// 4c. Unit tests: Nomo Sim simBuild/simSupported RPC
+console.log("\n--- Nomo Sim simBuild unit tests ---");
+if (fs.existsSync(MOCHA)) {
+  const simResult = spawnSync(
+    process.execPath,
+    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js")],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: ROOT,
+    },
+  );
+  if (simResult.status === 0) {
+    console.log(simResult.stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => "  " + l)
+      .join("\n"));
+  } else {
+    console.error(simResult.stdout);
+    console.error(simResult.stderr);
+    exitCode = 1;
+  }
+} else {
+  console.log("  ⚠ mocha not found, skipping Nomo Sim simBuild tests");
+}
+
+// 4d. Unit tests: Nomo Sim project file helpers
+console.log("\n--- Nomo Sim project files unit tests ---");
+if (fs.existsSync(MOCHA)) {
+  const filesResult = spawnSync(
+    process.execPath,
+    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js")],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: ROOT,
+    },
+  );
+  if (filesResult.status === 0) {
+    console.log(filesResult.stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => "  " + l)
+      .join("\n"));
+  } else {
+    console.error(filesResult.stdout);
+    console.error(filesResult.stderr);
+    exitCode = 1;
+  }
+} else {
+  console.log("  ⚠ mocha not found, skipping Nomo Sim project files tests");
 }
 
 // 5. Source contract validation for pip

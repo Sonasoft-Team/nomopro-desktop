@@ -317,6 +317,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return await ipcRenderer.invoke("recovery-verify-shortcuts");
     },
   },
+  // Nomo Sim standalone window (main.js nomosim-* channels)
+  nomoSim: {
+    open: async (opts) => {
+      return await ipcRenderer.invoke("nomosim-open", {
+        lang: opts && opts.lang,
+      });
+    },
+    backToMenu: async () => {
+      return await ipcRenderer.invoke("nomosim-back");
+    },
+    openFile: async () => {
+      return await ipcRenderer.invoke("nomosim-file-open");
+    },
+    saveFile: async (args) => {
+      return await ipcRenderer.invoke("nomosim-file-save", args);
+    },
+  },
   // NLP API (desktop-only extension)
   nlp: {
     sentiment: async (text) => {

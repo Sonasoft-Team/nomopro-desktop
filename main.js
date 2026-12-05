@@ -145,6 +145,11 @@ if (!gotSingleInstanceLock) {
 }
 
 const LINK_URL = "http://127.0.0.1:8601";
+// `npm run start:gui` (electron . --local-gui): an UNPACKAGED app loads the installed src/gui over
+// file://, exactly like a packaged app, instead of the GUI dev server above. Use it to test a
+// build installed with `npm run fetch:gui` / `fetch:gui -- --local <dir>`; the file:// iframes
+// (Nomo C++, Nomo Sim) can't load inside the http dev-server page. Ignored when packaged.
+const USE_LOCAL_GUI = !app.isPackaged && process.argv.includes("--local-gui");
 // How long to wait for the link server `ready` event before loading the
 // GUI anyway (did-fail-load retry below still covers a slow server).
 const LINK_READY_TIMEOUT_MS = 10000;
@@ -154,12 +159,16 @@ const INITIAL_LOAD_MAX_RETRIES = 5;
 // The http://127.0.0.1:8601 link URL is dev-only: in dev we wait for the
 // link server `ready` event instead of racing server.listen() (which
 // previously produced intermittent ERR_CONNECTION_REFUSED blank windows).
-const loadInitialPage = () => {
+// `direct` (Nomo Sim "back"): the dev link server is already up, so load LINK_URL now instead of
+// waiting for a `ready` event that fired at startup (and leaving listeners behind).
+// Returns the navigation promise (when there is one) so callers can handle an aborted load.
+const loadInitialPage = ({ direct = false } = {}) => {
   if (!win || win.isDestroyed()) return;
-  if (app.isPackaged) {
-    win.loadFile(path.join(__dirname, "/src/gui/index.html"));
-    return;
+  if (app.isPackaged || USE_LOCAL_GUI) {
+    if (USE_LOCAL_GUI) logger.info("Loading the installed src/gui (--local-gui)");
+    return win.loadFile(path.join(__dirname, "/src/gui/index.html"));
   }
+  if (direct) return win.loadURL(LINK_URL);
   const doLoad = () => {
     if (!win || win.isDestroyed()) return;
     win.loadURL(LINK_URL).catch((err) => {
@@ -226,7 +235,7 @@ const createWindow = () => {
       choice = dialog.showMessageBoxSync(win, {
         type: "warning",
         buttons: ["Keluar", "Batal"],
-        defaultId: 0,
+        defaultId: 1,
         cancelId: 1,
         noLink: true,
         message: "Changes you made may not be saved.",
@@ -239,6 +248,9 @@ const createWindow = () => {
     );
     if (choice === 0) event.preventDefault();
   });
+  // Paths this window's open/save dialogs returned: the only ones nomosim-file-save may write
+  // to without asking again.
+  nomoSimAllowedPaths = new Set();
   win.maximize();
   if (!app.isPackaged) win.webContents.openDevTools();
   // Retry the initial GUI load if the dev link server is not accepting
@@ -583,6 +595,80 @@ const checkPython = (candidate) => {
     );
   });
 };
+
+// ---- Nomo Sim: the single window swaps between the IDE and Nomo Sim ----
+const nomosimFiles = require("./src/main/nomosim-files");
+let nomoSimAllowedPaths = new Set();
+
+const fromMainWindow = (event) => nomosimFiles.isMainFrameSender(event, win);
+
+// Choosing "Stay" in the unsaved-changes dialog aborts the navigation (ERR_ABORTED): normal.
+const swallowAbortedNav = (p) =>
+  Promise.resolve(p).catch((err) => {
+    if (err && (err.code === "ERR_ABORTED" || err.errno === -3)) {
+      logger.info("Nomo Sim window swap cancelled (Stay)");
+      return;
+    }
+    logger.warn("Nomo Sim window swap failed: " + ((err && err.message) || err));
+  });
+
+ipcMain.handle("nomosim-open", async (event, args) => {
+  if (!fromMainWindow(event)) return;
+  // Only 'en' | 'id' is ever used; the page loaded is fixed, never renderer-supplied.
+  const lang = args && args.lang === "id" ? "id" : "en";
+  if (app.isPackaged || USE_LOCAL_GUI) {
+    await swallowAbortedNav(
+      win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
+        query: { lang },
+      }),
+    );
+  } else {
+    await swallowAbortedNav(
+      win.loadURL(LINK_URL + "/nomokit-sim/index.html?lang=" + lang),
+    );
+  }
+});
+
+ipcMain.handle("nomosim-back", async (event) => {
+  if (!fromMainWindow(event)) return;
+  await swallowAbortedNav(loadInitialPage({ direct: true }));
+});
+
+ipcMain.handle("nomosim-file-open", async (event) => {
+  if (!fromMainWindow(event)) return null;
+  const res = await dialog.showOpenDialog(win, {
+    properties: ["openFile"],
+    filters: [{ name: "Nomo Sim project", extensions: ["nomosim"] }],
+  });
+  if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
+  const r = nomosimFiles.readProject(res.filePaths[0], fs);
+  if (r.path) nomoSimAllowedPaths.add(r.path);
+  return r;
+});
+
+ipcMain.handle("nomosim-file-save", async (event, args) => {
+  if (!fromMainWindow(event)) return null;
+  const { path: reqPath, suggestedName, text } = args || {};
+  let target;
+  if (nomosimFiles.isAllowedSavePath(reqPath, nomoSimAllowedPaths)) {
+    target = reqPath;
+  } else {
+    const base =
+      String(suggestedName || "")
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
+        .replace(/^[.\s]+|[.\s]+$/g, "")
+        .slice(0, 64) || "project";
+    const res = await dialog.showSaveDialog(win, {
+      defaultPath: base + nomosimFiles.EXT,
+      filters: [{ name: "Nomo Sim project", extensions: ["nomosim"] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    target = res.filePath;
+  }
+  const r = nomosimFiles.writeProject(target, text, fs);
+  if (r.path) nomoSimAllowedPaths.add(r.path);
+  return r;
+});
 
 let currentPythonProc = null;
 let currentPythonTimeout = null;

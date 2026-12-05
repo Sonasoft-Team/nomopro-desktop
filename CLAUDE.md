@@ -31,7 +31,15 @@ flashing misbehaves after `npm install`, check this step first).
 **Dev**
 ```bash
 npm start                 # electron .  (opens DevTools automatically when unpackaged)
+npm run start:gui         # electron . --local-gui: unpackaged, but loads the installed src/gui
 ```
+Unpackaged, `npm start` loads the IDE from the GUI dev server `http://127.0.0.1:8601`
+(`main.js` `LINK_URL`; run `npm start` in `nomopro-mono/openblock-gui` first), not from `src/gui`.
+In that mode the `file://` Nomo C++ iframe can't load inside the http page, and the Nomo Sim card's
+window swap (`file://` page) fails.
+`npm run start:gui` instead loads the installed `src/gui` with `loadFile`, exactly like a packaged
+app (`USE_LOCAL_GUI` in `main.js`; ignored when packaged) — use it after `npm run fetch:gui` or
+`fetch:gui -- --local <dir>`. The smoke checks guard that it stays dev-only.
 
 **Test**
 ```bash
@@ -119,10 +127,14 @@ grants `BUILTIN\Users` Modify on the install dir and `C:\NomokitData` for the sa
 the NomoKit family GitHub Release pinned in `gui.lock.json` (built by
 `Sonasoft-Team/monorepo-nomopro`'s `release.yml`): `scripts/fetch-gui.js` downloads `gui.zip`,
 checks it against `SHA256SUMS`, replaces `src/gui` (Pro GUI with nested `nomokitjr/`, `nomokit-ml/`,
-`nomokit-cpp/`), copies `src/gui/nomokitjr` to the root `nomokitjr/` (the Pro GUI opens Jr from
+`nomokit-cpp/`, `nomokit-sim/`), copies `src/gui/nomokitjr` to the root `nomokitjr/` (the Pro GUI opens Jr from
 `<app>/nomokitjr` under `file://`), and sets `"gui"` in `src/version.json` to the pinned tag. Run it
 once after cloning, and again after changing `gui.lock.json`. It needs a token: `GITHUB_TOKEN` /
 `FAMILY_REPO_TOKEN`, or a logged-in `gh`. Editing files under `src/gui` by hand does nothing durable.
+To test an **unreleased** family build, run `nomopro-mono/scripts/build-family.sh` and then
+`npm run fetch:gui -- --local ../nomopro-mono/openblock-gui/build`: it installs that folder (no
+download/checksum), refreshes `nomokitjr/`, and leaves `src/version.json` alone so start-up doesn't
+offer to "update" over it. It refuses `--check`, so release builds can't use it.
 
 **GUI version and in-app updates must move together.** On start-up `src/main/sync.js` compares
 `src/version.json` `"gui"` with `"gui"` from `https://nomo-kit.com/api/check-update-dektop` and offers
@@ -182,7 +194,7 @@ Python environment self-service and resilient, layered on top of the older auth/
 
 **Firmware flashing — `src/link` (ported from `nomo-link`).** `src/main/link.js` instantiates
 `OpenBlockLink` (`src/link/src/index.js`), a WebSocket server on port `20111` exposing
-`/openblock/ble` and `/openblock/serialport` routes (BLE route is skipped on macOS) — this is the
+`/openblock/ble`, `/openblock/serialport` and `/openblock/cpp` routes (BLE route is skipped on macOS) — this is the
 same "openblock-link-server" protocol/architecture used by `nomo-link`. `src/link/src/session/`
 holds per-connection session handlers (`ble.js`, `serialport.js`, `session.js`); `src/link/src/upload/`
 holds board-specific flashers (`arduino.js`, `microbit.js`, `micropython.js` for ESP32/RP2040).
@@ -202,6 +214,30 @@ on Windows checkouts too. `main.js` also
 exposes separate `micropython-flash` / `micropython-upload` / `micropython-detect` IPC handlers that
 call `src/link/src/upload/micropython.js` directly (bypassing the WebSocket server) for the
 renderer's MicroPython flashing UI.
+
+**`/openblock/cpp` — Nomo C++ and Nomo Sim backend (`src/link/src/session/cpp.js`).** A JSON-RPC
+session (one per WebSocket, its own build folder under the link's data dir, e.g. macOS
+`~/Library/Application Support/nomokit-desktop/link-data/link/cpp/<sessionId>`, removed on
+disconnect when idle) for the embedded Nomo C++ editor: boards/cores/libraries, verify, upload,
+serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Origins are
+allow-listed (`ALLOWED_ORIGINS`: `file://` / `"null"` plus the dev servers on 8601, 5173, 5174).
+`CPP_API_VERSION` stays `1` — Nomo C++ checks it with `!==`, so new methods are added and feature-
+detected rather than bumped. For **Nomo Sim** (the standalone Arduino Uno simulator, opened from the Pro IDE's landing-page card):
+- `simSupported()` -> `{ ok, supported: true, boards: ['arduino:avr:uno'] }`. Older apps answer
+  "Method not found", which the sim treats as "update the desktop app".
+- `simBuild({ fqbn, files })` -> `{ hex, memory: null }`: compiles with the same `arduino-cli`,
+  cores and libraries as Upload and returns the `.hex` text. Uno only; file names are validated
+  (sketch extensions, max 32 files, 1 MB, `code.ino` required); a build never returns a stale hex.
+- Nomo Sim is a standalone window swap, not an overlay or iframe: `electronAPI.nomoSim` (preload) ->
+  `nomosim-open {lang}` (main.js; `lang` only `en`|`id`, loads `src/gui/nomokit-sim/index.html`, or
+  the dev server's copy), `nomosim-back` (`loadInitialPage()`), `nomosim-file-open` /
+  `nomosim-file-save` (`src/main/nomosim-files.js`: `.nomosim`, max 1 MB, tmp+rename writes; save
+  writes without a dialog only to paths this window's dialogs returned). Results: open ->
+  `{path,text}` | `null` | `{error}`; save -> `{path}` | `null` | `{error}`. Only the main frame may call
+  these (`nomosim-open`/`-back`/files reject iframes; defence in depth, not an isolation boundary: a
+  same-origin iframe could in principle reach `window.top`). Nomo C++ keeps no circuit any more.
+Tests: `test/unit/cpp-sim-build.test.js` (includes a real `arduino-cli` compile, skipped when
+the CLI or the AVR core is missing).
 
 **Auxiliary windows — `src/update` and the login pop-up.** `src/update` holds plain static
 HTML/CSS/JS pages (Bootstrap-styled, Indonesian-language copy), not React/GUI-framework views:

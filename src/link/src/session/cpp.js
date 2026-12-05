@@ -17,6 +17,13 @@ const traceLog = require("../lib/trace-log");
 // backend yang terlalu lama (atau sebaliknya).
 const CPP_API_VERSION = 1;
 
+// Nomo Sim: satu-satunya board yang didukung simulator.
+const SIM_FQBN = "arduino:avr:uno";
+const SIM_MAX_FILES = 32;
+const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
+const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
+const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
+
 const LOCK_OWNER_UPLOAD = "cpp-session:upload";
 const LOCK_OWNER_MONITOR = "cpp-session:monitor";
 
@@ -32,6 +39,8 @@ const ALLOWED_ORIGINS = new Set([
   "http://localhost:8601",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
+  "http://localhost:5174", // Nomo Sim (Vite dev)
+  "http://127.0.0.1:5174",
 ]);
 
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
@@ -104,6 +113,24 @@ class CppSession extends Session {
       this._monitorPort = null;
     }
     super.dispose();
+    this._cleanupSessionDir();
+  }
+
+  // Build dir scoped to this session: userData/cpp/<sessionId>.
+  _sessionDir() {
+    return path.join(this.userDataPath, "cpp", this._sessionId);
+  }
+
+  // Every session builds in its own folder and nothing else deletes it. Remove it on dispose,
+  // unless a tool is still running (it may still be writing there).
+  _cleanupSessionDir() {
+    if (this._tool) return;
+    try {
+      const root = path.resolve(this.userDataPath, "cpp");
+      const dir = path.resolve(this._sessionDir());
+      if (!this._sessionId || path.dirname(dir) !== root) return;
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (_) {}
   }
 
   // ---- arduino-cli plumbing ----
@@ -213,7 +240,7 @@ class CppSession extends Session {
   _newArduino(fqbn, port) {
     // userDataPath di-scope per session -> build dir terisolasi tanpa
     // mengubah arduino.js.
-    const scoped = path.join(this.userDataPath, "cpp", this._sessionId);
+    const scoped = this._sessionDir();
     return new Arduino(
       port || "",
       { type: "arduino", fqbn },
@@ -436,6 +463,10 @@ class CppSession extends Session {
       case "exportBinary":
         return this._exportBinary(params);
 
+      case "simSupported":
+        return { ok: true, supported: true, boards: [SIM_FQBN] };
+      case "simBuild":
+        return this._simBuild(params);
       case "upload":
         return this._upload(params);
 
@@ -1176,6 +1207,60 @@ class CppSession extends Session {
       if (exit === "Aborted") return { exitCode: exit, aborted: true };
       if (exit !== "Success") throw new Error("Build failed");
       return { exitCode: exit, exportDir: this._tool.exportDir() };
+    } finally {
+      this._tool = null;
+    }
+  }
+
+  // Validasi input simBuild (defence in depth; aturan sama dengan Nomo Sim).
+  _validateSimFiles(files) {
+    if (!files || typeof files !== "object" || Array.isArray(files)) {
+      throw new Error("files must be an object");
+    }
+    const names = Object.keys(files);
+    if (names.length > SIM_MAX_FILES) {
+      throw new Error(`too many files (max ${SIM_MAX_FILES})`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(files, "code.ino")) {
+      throw new Error("files must contain 'code.ino'");
+    }
+    let total = 0;
+    for (const name of names) {
+      if (
+        name.length > 64 ||
+        !SIM_NAME_RE.test(name) ||
+        name.includes("..") ||
+        !SIM_EXT_RE.test(name)
+      ) {
+        throw new Error(`invalid file name: ${name}`);
+      }
+      if (typeof files[name] !== "string") {
+        throw new Error(`file content must be a string: ${name}`);
+      }
+      total += Buffer.byteLength(files[name], "utf8");
+    }
+    if (total > SIM_MAX_TOTAL_BYTES) {
+      throw new Error("sketch too large (max 1 MB)");
+    }
+  }
+
+  // Nomo Sim: compile sketch Uno dan kembalikan teks .hex.
+  // memory: null — parsing pemakaian memori hanya ada di frontend nomo-cpp.
+  async _simBuild({ fqbn, files }) {
+    if (this._tool) throw new Error("another operation is running");
+    if (fqbn !== SIM_FQBN) throw new Error("unsupported board");
+    this._validateSimFiles(files);
+    this._tool = this._newArduino(fqbn, null);
+    try {
+      // Folder export dipakai ulang antar build: buang hex lama agar build
+      // yang gagal tak pernah mengembalikan hex basi.
+      const hexPath = path.join(this._tool.exportDir(), "code.ino.hex");
+      fs.rmSync(hexPath, { force: true });
+      const exit = await this._tool.build(files, [], { exportBinaries: true });
+      if (exit === "Aborted") throw new Error("Build aborted");
+      if (exit !== "Success") throw new Error("Build failed");
+      if (!fs.existsSync(hexPath)) throw new Error("Build produced no hex");
+      return { hex: fs.readFileSync(hexPath, "utf8"), memory: null };
     } finally {
       this._tool = null;
     }
