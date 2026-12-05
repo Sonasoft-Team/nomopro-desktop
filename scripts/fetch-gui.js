@@ -59,8 +59,10 @@ const REQUIRED = [
   "nomokitjr/index.html",
   "nomokit-ml/index.html",
   "nomokit-cpp/index.html",
-  "nomokit-sim/index.html",
 ];
+// Nomo Sim joined the family after v1.3.2: required only when the build says it includes it
+// (manifest.json sources["nomo-sim"]); older releases have no Nomo Sim card, so nothing opens it.
+const SIM = "nomokit-sim/index.html";
 
 function fail(msg) {
   console.error("fetch-gui: " + msg);
@@ -72,6 +74,15 @@ function checkRequired(dir, where, { manifest = true } = {}) {
     if (f === "manifest.json" && !manifest) continue;
     if (!fs.existsSync(path.join(dir, f))) fail(`${f} missing from ${where}`);
   }
+  if (fs.existsSync(path.join(dir, SIM))) return;
+  let sources = {};
+  try {
+    sources = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).sources || {};
+  } catch (_) {
+    // local builds have no manifest
+  }
+  if (sources["nomo-sim"]) fail(`${SIM} missing from ${where}`);
+  console.warn(`fetch-gui: warning: ${SIM} not in ${where} (a family build without Nomo Sim)`);
 }
 
 // Replace src/gui with `dir`, refresh nomokitjr/, and print the manifest's source SHAs.
