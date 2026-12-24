@@ -18,7 +18,15 @@ const traceLog = require("../lib/trace-log");
 const CPP_API_VERSION = 1;
 
 // Nomo Sim: satu-satunya board yang didukung simulator.
-const SIM_FQBN = "arduino:avr:uno";
+// The boards Nomo Sim has (nomo-sim src/parts/board/*/board.js: fqbn) -> what its emulator loads:
+// the .hex as it is, or the .bin as base64.
+const SIM_BOARDS = {
+  "arduino:avr:uno": "hex",
+  "arduino:avr:nano": "hex",
+  "arduino:avr:mega": "hex",
+  "ATTinyCore:avr:attinyx5:chip=85,clock=16pll": "hex",
+  "rp2040:rp2040:rpipico:freq=50": "bin",
+};
 const SIM_MAX_FILES = 32;
 const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
 const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
@@ -464,7 +472,7 @@ class CppSession extends Session {
         return this._exportBinary(params);
 
       case "simSupported":
-        return { ok: true, supported: true, boards: [SIM_FQBN] };
+        return { ok: true, supported: true, boards: Object.keys(SIM_BOARDS) };
       case "simBuild":
         return this._simBuild(params);
       case "upload":
@@ -1248,19 +1256,25 @@ class CppSession extends Session {
   // memory: null — parsing pemakaian memori hanya ada di frontend nomo-cpp.
   async _simBuild({ fqbn, files }) {
     if (this._tool) throw new Error("another operation is running");
-    if (fqbn !== SIM_FQBN) throw new Error("unsupported board");
+    if (!Object.hasOwn(SIM_BOARDS, String(fqbn))) throw new Error("unsupported board");
     this._validateSimFiles(files);
+    const core = fqbn.split(":").slice(0, 2).join(":");
+    // arduino:avr ships with the app; asking the CLI about it would only slow every Start down
+    if (core !== "arduino:avr" && !(await this._coreList()).some((c) => c.id === core && c.installedVersion)) {
+      throw new Error(`core not installed: ${core}`);
+    }
+    if (this._tool) throw new Error("another operation is running");
     this._tool = this._newArduino(fqbn, null);
     try {
       // Folder export dipakai ulang antar build: buang hex lama agar build
       // yang gagal tak pernah mengembalikan hex basi.
-      const hexPath = path.join(this._tool.exportDir(), "code.ino.hex");
+      const hexPath = path.join(this._tool.exportDir(), `code.ino.${SIM_BOARDS[fqbn]}`);
       fs.rmSync(hexPath, { force: true });
       const exit = await this._tool.build(files, [], { exportBinaries: true });
       if (exit === "Aborted") throw new Error("Build aborted");
       if (exit !== "Success") throw new Error("Build failed");
-      if (!fs.existsSync(hexPath)) throw new Error("Build produced no hex");
-      return { hex: fs.readFileSync(hexPath, "utf8"), memory: null };
+      if (!fs.existsSync(hexPath)) throw new Error("Build produced no program");
+      return { hex: fs.readFileSync(hexPath, SIM_BOARDS[fqbn] === "bin" ? "base64" : "utf8"), memory: null };
     } finally {
       this._tool = null;
     }

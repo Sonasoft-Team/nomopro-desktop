@@ -69,6 +69,8 @@ function getAdditionalCores() {
   return [
     { id: "esp32:esp32", label: "ESP32", version: "2.0.16" },
     { id: "esp8266:esp8266", label: "ESP8266", version: "3.0.2" },
+    { id: "rp2040:rp2040", label: "Raspberry Pi Pico" },
+    { id: "ATTinyCore:avr", label: "ATtiny85" },
     { id: "arduino:mbed_nano", label: "Arduino Nano 33 BLE" },
     { id: "arduino:renesas_uno", label: "Arduino Uno R4" },
   ];

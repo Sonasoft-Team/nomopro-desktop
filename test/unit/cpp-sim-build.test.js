@@ -29,9 +29,11 @@ function makeSession(buildImpl) {
 }
 
 describe("CppSession simSupported / simBuild", () => {
-  it("simSupported reports uno", async () => {
+  it("simSupported reports the boards", async () => {
     const s = makeSession();
-    assert.deepStrictEqual(await s._handle("simSupported", {}), { ok: true, supported: true, boards: ["arduino:avr:uno"] });
+    assert.deepStrictEqual(await s._handle("simSupported", {}), { ok: true, supported: true, boards: [
+      "arduino:avr:uno", "arduino:avr:nano", "arduino:avr:mega", "ATTinyCore:avr:attinyx5:chip=85,clock=16pll", "rp2040:rp2040:rpipico:freq=50",
+    ] });
   });
 
   it("simBuild returns the hex text", async () => {
@@ -50,9 +52,20 @@ describe("CppSession simSupported / simBuild", () => {
     await assert.rejects(s._simBuild({ fqbn: "arduino:avr:uno", files: OK }), /Build failed/);
   });
 
-  it("simBuild rejects non-uno fqbn", async () => {
+  it("simBuild returns the Pico's .bin as base64, and names a missing core", async () => {
+    const pico = { fqbn: "rp2040:rp2040:rpipico:freq=50", files: OK };
+    const s = makeSession((dir) => (fs.writeFileSync(path.join(dir, "code.ino.bin"), Buffer.from([0, 255, 128])), "Success"));
+    s._coreList = async () => [{ id: "rp2040:rp2040", installedVersion: "6.5.0" }];
+    assert.strictEqual((await s._simBuild(pico)).hex, "AP+A");
+    s._coreList = async () => [{ id: "arduino:avr", installedVersion: "1.8.8" }];
+    await assert.rejects(s._simBuild(pico), /core not installed: rp2040:rp2040/);
+    assert.strictEqual(s._tool, null);
+  });
+
+  it("simBuild rejects a board Nomo Sim does not have", async () => {
     const s = makeSession();
-    await assert.rejects(s._simBuild({ fqbn: "arduino:avr:mega", files: OK }), /unsupported board/);
+    await assert.rejects(s._simBuild({ fqbn: "arduino:avr:leonardo", files: OK }), /unsupported board/);
+    await assert.rejects(s._simBuild({ fqbn: "toString", files: OK }), /unsupported board/);
     await assert.rejects(s._simBuild({ files: OK }), /unsupported board/);
   });
 
@@ -109,7 +122,7 @@ describe("CppSession simSupported / simBuild", () => {
 // Integration: real Arduino class + bundled arduino-cli (skipped when absent).
 const TOOLS = path.join(__dirname, "../../src/link/tools");
 const CLI = path.join(TOOLS, "Arduino", "arduino-cli");
-const LESSON = path.join(__dirname, "../../../nomo-sim/src/lessons/blink/code.ino");
+const LESSON = path.join(__dirname, "../../../nomo-sim/test/fixtures/blocks-blink/code.ino");
 const YAML = path.join(TOOLS, "Arduino", "arduino-cli.yaml");
 function haveAvrCore() {
   try {
