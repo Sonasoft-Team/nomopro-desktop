@@ -41,6 +41,27 @@ const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
 const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
 const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
 
+// A Nomo Sim project may come from anybody, and its program is compiled on this computer: it must not carry
+// other files of this computer into the program. An extra layer only: text checks can be got around (macros,
+// pasted strings, #include MACRO), so what really protects is that a program asks before it uses the network.
+const ASM_FILE_RE = /\.incbin\b|(?:^|["'\s;]|\\[nrt])\.include\b/i;
+const INCLUDE_RE = /(?:#|%:)\s*(?:include|include_next|import|embed)\s*[<"]([^>"\n]*)|__has_(?:include|include_next|embed)\s*\(\s*[<"]([^>"\n]*)/g;
+const OUTSIDE_RE = /^\s*(?:[\\/~]|[A-Za-z]:)|(?:^|[\\/])\s*\.\.(?:[\\/]|$)/;
+function withoutComments(text) { // not a regular expression: those take minutes on a file full of "/*"
+  let out = "", at = 0;
+  for (;;) {
+    const from = text.indexOf("/*", at), to = from < 0 ? -1 : text.indexOf("*/", from + 2);
+    if (to < 0) return out + text.slice(at);
+    out += text.slice(at, from) + " ";
+    at = to + 2;
+  }
+}
+function readsOtherFiles(source) {
+  const text = withoutComments(source.replace(/\\\r?\n/g, "")); // and with lines that go on joined
+  if (ASM_FILE_RE.test(text) || ASM_FILE_RE.test(source)) return true;
+  return [...text.matchAll(INCLUDE_RE), ...source.matchAll(INCLUDE_RE)].some((m) => OUTSIDE_RE.test(m[1] ?? m[2]));
+}
+
 const LOCK_OWNER_UPLOAD = "cpp-session:upload";
 const LOCK_OWNER_MONITOR = "cpp-session:monitor";
 
@@ -1218,6 +1239,9 @@ class CppSession extends Session {
       }
       if (typeof files[name] !== "string") {
         throw new Error(`file content must be a string: ${name}`);
+      }
+      if (readsOtherFiles(files[name])) {
+        throw new Error(`${name} may not include files from outside the project`);
       }
       total += Buffer.byteLength(files[name], "utf8");
     }

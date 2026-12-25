@@ -15,10 +15,11 @@ const number = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b;
 
 describe("nomosim-net", () => {
   let sent, wake, sim, servers;
+  const allow = async () => true, settled = () => new Promise((r) => setTimeout(r, 5));
   beforeEach(() => {
     sent = []; wake = () => {}; servers = [];
     sim = createNomoSimNet({
-      send: (m) => { sent.push(m); wake(); }, dgram, os: { networkInterfaces: () => ({ en0: [{ family: "IPv4", address: "141.20.5.9", netmask: "255.255.0.0" }] }) },
+      send: (m) => { sent.push(m); wake(); }, ask: allow, dgram, os: { networkInterfaces: () => ({ en0: [{ family: "IPv4", address: "141.20.5.9", netmask: "255.255.0.0" }] }) },
       net: { connect: (o) => net.connect({ ...o, host: o.host === INTERNET ? "127.0.0.1" : "0.0.0.0" }), createServer: net.createServer },
       dns: { lookup: (name, _o, cb) => (name === "ok.example" ? cb(null, [{ address: "1.2.3.4" }]) : cb({ code: "ENOTFOUND" })) },
     });
@@ -31,7 +32,7 @@ describe("nomosim-net", () => {
 
   it("keeps local names to itself, and survives impossible ones", async () => {
     const out = [], ended = [];
-    const real = createNomoSimNet({ send: (m) => { out.push(...m.events); wake(); }, closed: () => ended.push(1), net, dgram, dns: require("dns"), os: { networkInterfaces: () => ({}) } });
+    const real = createNomoSimNet({ send: (m) => { out.push(...m.events); wake(); }, ask: allow, closed: () => ended.push(1), net, dgram, dns: require("dns"), os: { networkInterfaces: () => ({}) } });
     real.take(record(OP.RESET, 1));
     for (let i = 0; i < 10; i++) real.take(record(OP.RESOLVE, i, Buffer.from("a\0b"), 1));
     for (const name of ["localhost", "::1", "127.0.0.1"]) real.take(record(OP.RESOLVE, 20, Buffer.from(name), 1));
@@ -57,11 +58,12 @@ describe("nomosim-net", () => {
     assert.strictEqual(isAllowed([], mine), false);
   });
 
-  it("never throws, whatever the program sends", () => {
+  it("never throws, whatever the program sends", async () => {
     sim.take(record(OP.RESET, 1));
     for (const port of [0, 1, 65535]) for (const op of Object.values(OP).filter((o) => o !== OP.RESET)) for (const data of [ip(INTERNET), Buffer.alloc(0), Buffer.from("x")]) {
       sim.take(record(op, port + 1, data, port)); sim.take(record(OP.UDP_DATA, port + 1, Buffer.from("x")));
     }
+    await settled();
   });
 
   it("forgets connections that failed", async () => {
@@ -75,11 +77,13 @@ describe("nomosim-net", () => {
     assert(events().every((e) => e[0] === EV.FAILED && e[2] === 1));
   });
 
-  it("looks up a few names at a time", () => {
+  it("looks up a few names at a time", async () => {
     const asked = []; const out = [];
-    const slow = createNomoSimNet({ send: (m) => out.push(...m.events), net, dgram, os: { networkInterfaces: () => ({}) }, dns: { lookup: (name, _o, cb) => asked.push(cb) } });
+    const slow = createNomoSimNet({ send: (m) => out.push(...m.events), ask: allow, net, dgram, os: { networkInterfaces: () => ({}) }, dns: { lookup: (name, _o, cb) => asked.push(cb) } });
     slow.take(record(OP.RESET, 1));
-    for (let i = 0; i < 100; i++) slow.take(record(OP.RESOLVE, i, Buffer.from(`n${i}`), 1));
+    slow.take(record(OP.RESOLVE, 100, Buffer.from("n.example"), 1)); // allowed: the others are the same name
+    await settled();
+    for (let i = 0; i < 99; i++) slow.take(record(OP.RESOLVE, i, Buffer.from("n.example"), 1));
     assert.strictEqual(asked.length, 8);
     assert.strictEqual(out.filter((e) => e[0] === EV.UNRESOLVED).length, 60);
     asked.shift()(null, [{ address: "1.2.3.4" }]);
@@ -123,12 +127,13 @@ describe("nomosim-net", () => {
     assert.strictEqual(sent.filter((m) => m.blocked).length, 4);
   });
 
-  it("looks names up", () => {
+  it("looks names up", async () => {
     sim.take(record(OP.RESET, 1));
     sim.take(record(OP.RESOLVE, 1, Buffer.from("ok.example"), 1));
     sim.take(record(OP.RESOLVE, 2, Buffer.from("no.example"), 1));
     sim.take(record(OP.RESOLVE, 3, Buffer.from("ok.example"), 28));
-    assert.deepStrictEqual(events().map((e) => [e[0], e[1], e[2], e[3] && [...e[3]]]), [[EV.RESOLVED, 1, 60, [1, 2, 3, 4]], [EV.UNRESOLVED, 2, 3, undefined], [EV.RESOLVED, 3, 60, []]]);
+    await until(() => events().length === 3);
+    assert.deepStrictEqual(events().sort((a, b) => a[1] - b[1]).map((e) => [e[0], e[1], e[2], e[3] && [...e[3]]]), [[EV.RESOLVED, 1, 60, [1, 2, 3, 4]], [EV.UNRESOLVED, 2, 3, undefined], [EV.RESOLVED, 3, 60, []]]);
   });
 
   it("opens a door to the board's web server", async () => {
@@ -161,5 +166,125 @@ describe("nomosim-net", () => {
     sim.take(record(OP.RESET, 2));
     await until(() => closed);
     assert.strictEqual(sent.length, before);
+  });
+
+  describe("asks the user first", () => {
+    let questions, did, asking;
+    const OTHER = "198.41.0.4";
+    const start = (id = 1) => asking.take(record(OP.RESET, id));
+    const lookup = (id, name) => asking.take(record(OP.RESOLVE, id, Buffer.from(name), 1));
+    const connect = (id, address, port = 80) => asking.take(record(OP.CONNECT, id, ip(address), port));
+    const answer = async (yes) => { questions.at(-1).answer(yes); await settled(); };
+    beforeEach(() => {
+      questions = []; did = [];
+      const socket = () => Object.assign(new (require("events"))(), { setNoDelay() {}, destroy() {}, write() {} });
+      asking = createNomoSimNet({
+        send: (m) => sent.push(m),
+        ask: (q) => new Promise((r, no) => { questions.push({ ...q, answer: r, fail: no }); q.signal.addEventListener("abort", () => r(false)); }),
+        os: { networkInterfaces: () => ({}) },
+        net: { connect: (o) => { did.push(`tcp ${o.host}:${o.port}`); return socket(); }, createServer: net.createServer },
+        dgram: { createSocket: () => Object.assign(new (require("events"))(), { send: (d, port, host) => did.push(`udp ${host}:${port} ${d}`), close() {} }) },
+        dns: { lookup: (name, _o, cb) => { did.push(`dns ${name}`); cb(null, [{ address: "1.2.3.4" }]); } },
+      });
+      start();
+    });
+    afterEach(() => asking.close());
+
+    it("before a lookup, a connection and a datagram, and shows where it goes", async () => {
+      lookup(1, "Secret.evil.example."); await settled();
+      assert.deepStrictEqual([did, questions.map((q) => [q.host, q.port])], [[], [["secret.evil.example", 0]]]);
+      await answer(true);
+      assert.deepStrictEqual(did, ["dns Secret.evil.example."]);
+      connect(2, INTERNET, 8080); await settled();
+      assert.deepStrictEqual([did.length, questions.at(-1).host, questions.at(-1).port], [1, INTERNET, 8080]);
+      await answer(true);
+      assert.strictEqual(did.at(-1), `tcp ${INTERNET}:8080`);
+      asking.take(record(OP.UDP_OPEN, 3, ip(OTHER), 53));
+      asking.take(record(OP.UDP_DATA, 3, Buffer.from("a"))); await settled();
+      assert.deepStrictEqual([did.length, questions.at(-1).host, questions.at(-1).port], [2, OTHER, 53]);
+      await answer(true);
+      assert.strictEqual(did.at(-1), `udp ${OTHER}:53 a`);
+      asking.take(record(OP.UDP_DATA, 3, Buffer.from("b")));
+      assert.strictEqual(did.at(-1), `udp ${OTHER}:53 b`);
+    });
+    it("once for a host, also for the addresses of its name", async () => {
+      for (let i = 0; i < 5; i++) lookup(i, "api.example");
+      await settled(); await answer(true);
+      connect(9, "1.2.3.4"); lookup(10, "API.example.");
+      assert.deepStrictEqual([questions.length, did.filter((d) => d.startsWith("dns")).length, did.at(-1)], [1, 6, "dns API.example."]);
+      lookup(11, "data.api.example"); await settled();
+      assert.strictEqual(questions.length, 2); // another name could carry data
+    });
+    it("a no keeps the whole program offline, without another question", async () => {
+      lookup(1, "a.example"); lookup(2, "b.example"); connect(3, INTERNET);
+      asking.take(record(OP.UDP_OPEN, 4, ip(OTHER), 53)); asking.take(record(OP.UDP_DATA, 4, Buffer.from("x")));
+      await settled();
+      assert.strictEqual(questions.length, 1); // one box at a time
+      await answer(false);
+      lookup(5, "c.example"); connect(6, OTHER); asking.take(record(OP.UDP_DATA, 4, Buffer.from("x"))); await settled();
+      assert.deepStrictEqual([questions.length, did], [1, []]);
+      assert.deepStrictEqual(events().map((e) => [e[0], e[1], e[2]]), [[EV.UNRESOLVED, 1, 3], [EV.UNRESOLVED, 2, 3], [EV.FAILED, 3, 3], [EV.UNRESOLVED, 5, 3], [EV.FAILED, 6, 3]]);
+    });
+    it("a box that fails means no, and so does no box at all", async () => {
+      lookup(1, "a.example"); await settled();
+      questions[0].fail(new Error("no window")); await settled();
+      assert.deepStrictEqual(did, []);
+      const silent = createNomoSimNet({ send: () => {}, net, dgram, os: { networkInterfaces: () => ({}) }, dns: { lookup: () => did.push("dns") } });
+      silent.take(record(OP.RESET, 1)); silent.take(record(OP.RESOLVE, 1, Buffer.from("a.example"), 1)); await settled();
+      silent.close();
+      assert.deepStrictEqual(did, []);
+    });
+    it("only a real yes counts", async () => {
+      connect(1, INTERNET); await settled();
+      await answer({ response: 1 });
+      assert.deepStrictEqual(did, []);
+    });
+    it("again for the next program; a late yes for the last one is worth nothing", async () => {
+      lookup(1, "a.example"); await settled(); await answer(true);
+      start(2);
+      lookup(1, "a.example"); await settled();
+      assert.deepStrictEqual([questions.length, did.length], [2, 1]);
+      start(3); // while the box is open
+      assert.strictEqual(questions[1].signal.aborted, true);
+      questions[1].answer(true);
+      await settled();
+      assert.strictEqual(did.length, 1);
+      connect(1, "1.2.3.4"); await settled();
+      assert.strictEqual(questions.length, 3);
+      asking.close();
+      questions[2].answer(true); await settled();
+      assert.strictEqual(did.length, 1);
+    });
+    it("a connection given up while asking is not made", async () => {
+      connect(1, INTERNET); await settled();
+      asking.take(record(OP.CLOSE, 1)); await answer(true);
+      assert.deepStrictEqual(did, []);
+    });
+    it("cannot flood the screen by starting over and over", async () => {
+      for (let i = 2; i < 40; i++) { start(i); lookup(1, `n${i}.example`); await settled(); }
+      assert.strictEqual(questions.length, 6);
+      assert.deepStrictEqual(did, []);
+    });
+    it("does not ask about what is refused anyway", async () => {
+      connect(1, "192.168.1.1"); connect(2, INTERNET, 25); lookup(3, "a b"); await settled();
+      assert.deepStrictEqual([questions.length, did], [0, []]);
+    });
+  });
+
+  it("the box shows the address, and anything but Allow blocks", () => {
+    const { nomosimNetQuestion, BLOCK, ALLOW } = require("../../src/main/nomosim-net-question");
+    const { signal } = new AbortController();
+    for (const lang of ["en", "id", "xx"]) {
+      const q = nomosimNetQuestion({ host: "evil.example", port: 0, signal, lang });
+      assert.ok(q.message.endsWith("evil.example"));
+      assert.deepStrictEqual([q.defaultId, q.cancelId, q.buttons.length, q.signal], [BLOCK, BLOCK, 2, signal]);
+    }
+    assert.notStrictEqual(BLOCK, ALLOW);
+    assert.match(nomosimNetQuestion({ host: "1.2.3.4", port: 81 }).message, /1\.2\.3\.4 \(port 81\)/);
+  });
+  it("the page has no channel that answers the question", () => {
+    const read = (f) => require("fs").readFileSync(require("path").join(__dirname, "../..", f), "utf8");
+    assert.deepStrictEqual([...new Set(read("preload.js").match(/"nomosim-net[^"]*"/g))].sort(), ['"nomosim-net"', '"nomosim-net-door"', '"nomosim-net-events"']);
+    assert.match(read("main.js"), /ask: async \(\{ host, port, signal \}\) => \{[\s\S]{0,200}dialog\.showMessageBox\(win/);
   });
 });

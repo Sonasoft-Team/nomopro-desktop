@@ -136,6 +136,21 @@ describe("CppSession simSupported / simBuild", () => {
     it("rejects leading dot", () => bad({ ...OK, ".hidden.h": "x" }, /invalid file name/));
     it("rejects bad extension", () => bad({ ...OK, "a.txt": "x" }, /invalid file name/));
     it("rejects names of 65 chars", () => bad({ ...OK, ["a".repeat(63) + ".h"]: "x" }, /invalid file name/));
+    it("rejects sources that pull in other files of this computer", async () => {
+      for (const text of [
+        'asm(".incbin \\"/etc/passwd\\"");', 'asm(".section .rodata\\n.INCBIN \\"x\\"");', 'asm(".include \\"/x.s\\"");', 'asm("nop\\n.include \\"x\\"");',
+        '#include "/etc/passwd"', '#include </etc/passwd>', '# include "../../secret.h"', '#include "a/../../b.h"', '#include "C:\\\\Users\\\\x"', '#include "\\\\\\\\host\\\\x"',
+        '#include "~/x"', '#inc\\\nlude "/etc/passwd"', '#/**/include "/etc/passwd"', '%:include "/etc/passwd"', '#include_next "../x.h"', '#embed "/etc/passwd"', '#if __has_include("/etc/passwd")',
+      ]) {
+        await bad({ "code.ino": text }, /may not include files/);
+        await bad({ ...OK, "a.h": `int a;\n${text}\n` }, /a\.h may not include/);
+      }
+    });
+    it("accepts ordinary includes and members called include", async () => {
+      const s = makeSession();
+      await s._simBuild({ fqbn: "arduino:avr:uno", files: { "code.ino": '#include <Wire.h>\n#include "a.h"\n#include <freertos/task.h>\n#include "x..y.h"\n// see https://a.b/../c\nvoid setup(){ filter.include("/x"); p->list.include(1); Serial.println("../a"); }\nvoid loop(){}', "a.h": "" } });
+      assert.strictEqual(s._tool, null);
+    });
     it("rejects more than 32 files", () => {
       const files = { ...OK };
       for (let i = 0; i < 32; i++) files[`f${i}.h`] = "x";

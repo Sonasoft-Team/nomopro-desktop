@@ -600,6 +600,7 @@ const checkPython = (candidate) => {
 // ---- Nomo Sim: the single window swaps between the IDE and Nomo Sim ----
 const nomosimFiles = require("./src/main/nomosim-files");
 let nomoSimAllowedPaths = new Set();
+let nomoSimLang = "en";
 
 const fromMainWindow = (event) => nomosimFiles.isMainFrameSender(event, win);
 
@@ -617,6 +618,7 @@ ipcMain.handle("nomosim-open", async (event, args) => {
   if (!fromMainWindow(event)) return;
   // Only 'en' | 'id' is ever used; the page loaded is fixed, never renderer-supplied.
   const lang = args && args.lang === "id" ? "id" : "en";
+  nomoSimLang = lang;
   if (app.isPackaged || USE_LOCAL_GUI) {
     await swallowAbortedNav(
       win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
@@ -676,12 +678,19 @@ const nomosimPage = require("./src/main/nomosim-page").createNomoSimPage({
   BrowserWindow,
   session: require("electron").session,
 });
+const { nomosimNetQuestion, ALLOW } = require("./src/main/nomosim-net-question");
 const nomosimNet = require("./src/main/nomosim-net").createNomoSimNet({
   net: require("net"),
   dgram: require("dgram"),
   dns: require("dns"),
   os: require("os"),
   closed: () => nomosimPage.close(),
+  // The page has no part in this: there is no message that answers it.
+  ask: async ({ host, port, signal }) => {
+    if (!win || win.isDestroyed()) return false;
+    const { response } = await dialog.showMessageBox(win, nomosimNetQuestion({ host, port, signal, lang: nomoSimLang }));
+    return response === ALLOW;
+  },
   send: (message) => {
     if (win && !win.isDestroyed()) win.webContents.send("nomosim-net-events", message);
   },
