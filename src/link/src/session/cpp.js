@@ -8,6 +8,7 @@ const Arduino = require("../upload/arduino");
 const usbId = require("../lib/usb-id");
 const { resolveArduinoConfigFile } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
+const { resolveFqbn, assertSketchFiles, SKETCH_FILE_EXT } = require("../lib/sketch-input");
 
 // portLock memperbolehkan RE-ACQUIRE oleh owner yang sama
 // (port-lock.js:28 — `existing.owner !== owner` baru menolak).
@@ -27,6 +28,9 @@ const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
 const LOCK_OWNER_UPLOAD = "cpp-session:upload";
 const LOCK_OWNER_MONITOR = "cpp-session:monitor";
 
+// The app checks every connection before it gets here, more strictly (src/main/who-may-connect.js:
+// "null" and "file://" are not enough). This list is what is left for scripts/run-link-dev.js and for
+// apps older than that check.
 // Origin browser tak bisa dipalsukan (WebSocket tidak bisa set header Origin).
 // null = iframe file:// pada build prod.
 // undefined = klien non-browser (wscat/curl) — diizinkan setelah pertimbangan
@@ -44,7 +48,14 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
-const SKETCH_FILE_EXT = [".ino", ".h", ".hpp", ".cpp", ".c", ".cc", ".S"];
+
+// configSet: only the switches in Nomo C++'s Preferences, and only on or off. Any other key could point
+// arduino-cli at other folders, servers or tools without asking the user.
+const CONFIG_SWITCHES = new Set([
+  "sketch.always_export_binaries",
+  "library.enable_unsafe_install",
+  "metrics.enabled",
+]);
 
 const CLI_TIMEOUT_MS = 30000;
 const CLI_INSTALL_TIMEOUT_MS = 30 * 60 * 1000; // core/lib install: download besar
@@ -325,7 +336,7 @@ class CppSession extends Session {
       }
 
       case "boardDetails": {
-        const args = ["board", "details", "-b", params.fqbn, "--format", "json"];
+        const args = ["board", "details", "-b", resolveFqbn(params.fqbn), "--format", "json"];
         if (params.boardOptions) {
           args.push("--board-options", params.boardOptions);
         }
@@ -529,12 +540,14 @@ class CppSession extends Session {
 
       case "configSet": {
         const key = String(params.key || "").trim();
-        if (!/^[A-Za-z0-9_.]+$/.test(key)) {
-          throw new Error("invalid setting key");
+        const value = String(params.value ?? "");
+        if (!CONFIG_SWITCHES.has(key)) {
+          throw new Error(`this setting can't be changed here: ${key}`);
         }
-        return this._runCliStream(
-          this._cli(["config", "set", key, String(params.value ?? "")]),
-        );
+        if (value !== "true" && value !== "false") {
+          throw new Error(`${key} must be true or false`);
+        }
+        return this._runCliStream(this._cli(["config", "set", key, value]));
       }
 
       case "configAddUrl": {
@@ -762,6 +775,7 @@ class CppSession extends Session {
   async _sketchSaveDisk({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
+    assertSketchFiles(files || {});
     const res = await this._showOpenDialog({
       title: "Choose a location to save the sketch",
       properties: ["openDirectory", "createDirectory"],
@@ -769,12 +783,10 @@ class CppSession extends Session {
     if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const target = path.join(res.filePaths[0], safe);
     fs.mkdirSync(target, { recursive: true });
-    for (const key of Object.keys(files || {})) {
-      const base = path.basename(key);
-      if (base !== key) continue; // tolak path traversal
+    for (const base of Object.keys(files || {})) {
       // code.ino -> <nama>.ino (syarat arduino-cli: nama .ino = nama folder).
       const outName = base === "code.ino" ? `${safe}.ino` : base;
-      fs.writeFileSync(path.join(target, outName), files[key], "utf8");
+      fs.writeFileSync(path.join(target, outName), files[base], "utf8");
     }
     return { ok: true, dir: target };
   }
@@ -783,6 +795,7 @@ class CppSession extends Session {
   async _sketchExportZip({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
+    assertSketchFiles(files || {});
     const save = await this._showSaveDialog({
       title: "Export sketch as .zip",
       defaultPath: `${safe}.zip`,
@@ -793,11 +806,9 @@ class CppSession extends Session {
     const tmp = path.join(this.userDataPath, "cpp", "_export", safe);
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(tmp, { recursive: true });
-    for (const key of Object.keys(files || {})) {
-      const base = path.basename(key);
-      if (base !== key) continue;
+    for (const base of Object.keys(files || {})) {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
-      fs.writeFileSync(path.join(tmp, outName), files[key], "utf8");
+      fs.writeFileSync(path.join(tmp, outName), files[base], "utf8");
     }
     await this._runCli(
       this._cli(["sketch", "archive", tmp, save.filePath, "-f"]),

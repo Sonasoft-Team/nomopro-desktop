@@ -1,4 +1,5 @@
-const { ipcMain, dialog } = require("electron");
+const { dialog } = require("electron");
+const ipcMain = require("./ide-frame").ideIpcMain(); // refuses other frames than the IDE
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
@@ -73,6 +74,14 @@ function runNlpPython(script) {
 }
 
 /**
+ * Text as a Python string literal. The text comes from the opened project, so it must not be able to end
+ * the literal. JSON's escapes mean the same in Python.
+ */
+function pyString(text) {
+  return JSON.stringify(String(text ?? ""));
+}
+
+/**
  * Sentiment analysis using textblob or simple heuristic.
  */
 function sentimentPythonScript(text) {
@@ -80,14 +89,14 @@ function sentimentPythonScript(text) {
 import json, sys
 try:
     from textblob import TextBlob
-    blob = TextBlob("""${text.replace(/"/g, '\\"')}""")
+    blob = TextBlob(${pyString(text)})
     pol = blob.sentiment.polarity
     if pol > 0.1: print(json.dumps("positive"))
     elif pol < -0.1: print(json.dumps("negative"))
     else: print(json.dumps("neutral"))
 except ImportError:
     # Simple keyword fallback
-    t = """${text.replace(/"/g, '\\"')}""".lower()
+    t = ${pyString(text)}.lower()
     pos = ["good","great","love","excellent","happy","wonderful","amazing","fantastic"]
     neg = ["bad","terrible","hate","awful","sad","horrible","ugly","worst"]
     p = sum(1 for w in pos if w in t.split())
@@ -107,12 +116,12 @@ import json, sys
 try:
     import spacy
     nlp = spacy.load("en_core_web_sm")
-    doc = nlp("""${text.replace(/"/g, '\\"')}""")
+    doc = nlp(${pyString(text)})
     ents = [{"text": e.text, "type": e.label_} for e in doc.ents]
     print(json.dumps(ents))
 except ImportError:
     import re
-    t = """${text.replace(/"/g, '\\"')}"""
+    t = ${pyString(text)}
     # Simple uppercase word detection for proper nouns
     words = t.split()
     found = []
@@ -150,8 +159,8 @@ function classifyScript(text) {
   const intentsJson = JSON.stringify(trainedIntents);
   return `
 import json, sys
-intents = json.loads("""${intentsJson.replace(/"/g, '\\"')}""")
-text = """${text.replace(/"/g, '\\"')}""".lower()
+intents = json.loads(${pyString(intentsJson)})
+text = ${pyString(text)}.lower()
 
 if not intents:
     print(json.dumps(""))
@@ -186,7 +195,7 @@ function similarityScript(text1, text2) {
 import json, sys
 try:
     from difflib import SequenceMatcher
-    r = SequenceMatcher(None, """${text1.replace(/"/g, '\\"')}""".lower(), """${text2.replace(/"/g, '\\"')}""".lower()).ratio()
+    r = SequenceMatcher(None, ${pyString(text1)}.lower(), ${pyString(text2)}.lower()).ratio()
     print(json.dumps(r))
 except Exception:
     print(json.dumps(0.0))
@@ -429,4 +438,17 @@ function registerNlpHandlers() {
   });
 }
 
-module.exports = { registerNlpHandlers };
+module.exports = {
+  registerNlpHandlers,
+  _test: {
+    scripts: {
+      sentiment: sentimentPythonScript,
+      entities: entitiesPythonScript,
+      classify: classifyScript,
+      similarity: similarityScript,
+    },
+    train: (intents) => {
+      trainedIntents = intents;
+    },
+  },
+};
