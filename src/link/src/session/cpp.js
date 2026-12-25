@@ -44,22 +44,6 @@ const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
 const LOCK_OWNER_UPLOAD = "cpp-session:upload";
 const LOCK_OWNER_MONITOR = "cpp-session:monitor";
 
-// Origin browser tak bisa dipalsukan (WebSocket tidak bisa set header Origin).
-// null = iframe file:// pada build prod.
-// undefined = klien non-browser (wscat/curl) — diizinkan setelah pertimbangan
-// sadar: proses lokal sudah punya akses FS lebih besar dari ini. Ini TIDAK
-// melindungi dari peer di LAN (server masih bind 0.0.0.0) — lihat Tahap 2.
-const ALLOWED_ORIGINS = new Set([
-  "null", // iframe file:// (spec)
-  "file://", // Chromium kadang kirim ini untuk dokumen file://
-  "http://127.0.0.1:8601",
-  "http://localhost:8601",
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:5174", // Nomo Sim (Vite dev)
-  "http://127.0.0.1:5174",
-]);
-
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
 const SKETCH_FILE_EXT = [".ino", ".h", ".hpp", ".cpp", ".c", ".cc", ".S"];
 
@@ -71,7 +55,7 @@ const CLI_INSTALL_TIMEOUT_MS = 30 * 60 * 1000; // core/lib install: download bes
 const CLI_INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
 class CppSession extends Session {
-  constructor(socket, userDataPath, toolsPath, request) {
+  constructor(socket, userDataPath, toolsPath) {
     super(socket);
 
     this.userDataPath = userDataPath;
@@ -95,25 +79,6 @@ class CppSession extends Session {
     this._monitorPort = null;
     this._monitorClosing = false;
     this._installChild = null;
-
-    // Cek origin PALING AKHIR, setelah semua field siap. `super()` sudah
-    // memasang listener 'message'; kalau close() belum tuntas, pesan berikutnya
-    // bisa menyentuh field yang belum di-assign.
-    const origin = request && request.headers && request.headers.origin;
-    if (!this._originAllowed(origin)) {
-      traceLog.trace("ws", `cpp rejected connection origin="${origin}"`);
-      socket.close(1008, "origin not allowed");
-      return;
-    }
-    traceLog.trace("ws", `cpp connection accepted origin="${origin}"`);
-  }
-
-  _originAllowed(origin) {
-    // Non-browser (tak ada Origin): diizinkan — server bind 127.0.0.1 (G5).
-    if (origin === undefined || origin === null || origin === "") return true;
-    // Dokumen lokal Electron: spec "null", Chromium bisa kirim "file://..." .
-    if (origin === "null" || String(origin).startsWith("file:")) return true;
-    return ALLOWED_ORIGINS.has(origin);
   }
 
   dispose() {

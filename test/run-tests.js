@@ -352,7 +352,7 @@ console.log("\n--- Nomo Sim project files unit tests ---");
 if (fs.existsSync(MOCHA)) {
   const filesResult = spawnSync(
     process.execPath,
-    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js"), path.join(__dirname, "unit", "nomosim-net.test.js")],
+    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js"), path.join(__dirname, "unit", "nomosim-net.test.js"), path.join(__dirname, "unit", "who-may-connect.test.js")],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],

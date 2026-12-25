@@ -219,8 +219,10 @@ renderer's MicroPython flashing UI.
 session (one per WebSocket, its own build folder under the link's data dir, e.g. macOS
 `~/Library/Application Support/nomokit-desktop/link-data/link/cpp/<sessionId>`, removed on
 disconnect when idle) for the embedded Nomo C++ editor: boards/cores/libraries, verify, upload,
-serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Origins are
-allow-listed (`ALLOWED_ORIGINS`: `file://` / `"null"` plus the dev servers on 8601, 5173, 5174).
+serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Who may connect
+to any session is decided once, in `src/link/src/lib/who-may-connect.js`: the app's own pages by a secret header that
+`src/main/link.js` adds (a `file://` or `"null"` origin alone is refused), the dev servers on 8601, 5173, 5174, and
+nomo-kit.com for serial and BLE only.
 `CPP_API_VERSION` stays `1` — Nomo C++ checks it with `!==`, so new methods are added and feature-
 detected rather than bumped. For **Nomo Sim** (the standalone Arduino Uno simulator, opened from the Pro IDE's landing-page card):
 - `simSupported()` -> `{ ok, supported: true, boards: ['arduino:avr:uno'] }`. Older apps answer

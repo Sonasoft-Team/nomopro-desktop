@@ -5,6 +5,7 @@ const Emitter = require("events");
 const path = require("path");
 const fetch = require("node-fetch");
 const clc = require("cli-color");
+const { mayConnect } = require("./lib/who-may-connect");
 
 /**
  * Configuration the default user data path. Just for debug.
@@ -78,8 +79,9 @@ class OpenBlockLink extends Emitter {
    * Construct a OpenBlock link server object.
    * @param {string} userDataPath - the path to save user data.
    * @param {string} toolsPath - the path of build and flash tools.
+   * @param {string} [key] - what the app's own pages show (lib/who-may-connect.js).
    */
-  constructor(userDataPath, toolsPath) {
+  constructor(userDataPath, toolsPath, key) {
     super();
 
     if (userDataPath) {
@@ -97,7 +99,15 @@ class OpenBlockLink extends Emitter {
     this._port = DEFAULT_PORT;
     this._host = DEFAULT_HOST;
     this._httpServer = http.createServer();
-    this._socketServer = new Server({ server: this._httpServer });
+    this._socketServer = new Server({
+      server: this._httpServer,
+      verifyClient: ({ req }) => {
+        const { pathname } = url.parse(req.url);
+        const allowed = mayConnect(pathname, req.headers, key);
+        if (!allowed) this.emit("refused", { pathname, origin: req.headers.origin });
+        return allowed;
+      },
+    });
 
     this._socketServer
       .on("connection", (socket, request) => {
@@ -109,7 +119,6 @@ class OpenBlockLink extends Emitter {
             socket,
             this.userDataPath,
             this.toolsPath,
-            request,
           );
           console.info(
             `new connection ${pathname} origin=${request.headers.origin}`,
