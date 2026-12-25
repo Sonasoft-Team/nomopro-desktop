@@ -333,6 +333,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveFile: async (args) => {
       return await ipcRenderer.invoke("nomosim-file-save", args);
     },
+    // The network of a simulated ESP32: src/main/nomosim-net.js
+    net: {
+      send: (records) => ipcRenderer.send("nomosim-net", records),
+      close: () => ipcRenderer.send("nomosim-net", null),
+      openDoor: () => ipcRenderer.send("nomosim-net-door"), // the board's web page, in a window of its own
+      onEvents: (cb) => {
+        const listener = (_event, message) => cb(message);
+        ipcRenderer.on("nomosim-net-events", listener);
+        return () => ipcRenderer.removeListener("nomosim-net-events", listener);
+      },
+    },
   },
   // NLP API (desktop-only extension)
   nlp: {

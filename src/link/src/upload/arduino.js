@@ -152,6 +152,10 @@ class Arduino {
         args.splice(args.length - 1, 0, "--export-binaries", "--output-dir", this._exportPath);
       }
 
+      for (const property of options.properties || []) {
+        args.splice(args.length - 1, 0, "--build-property", property);
+      }
+
       const started = Date.now();
       const fqbn = (this._config && this._config.fqbn) || "update";
       const fileCount =

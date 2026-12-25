@@ -33,6 +33,8 @@ describe("CppSession simSupported / simBuild", () => {
     const s = makeSession();
     assert.deepStrictEqual(await s._handle("simSupported", {}), { ok: true, supported: true, boards: [
       "arduino:avr:uno", "arduino:avr:nano", "arduino:avr:mega", "ATTinyCore:avr:attinyx5:chip=85,clock=16pll", "rp2040:rp2040:rpipico:freq=50",
+      "esp32:esp32:esp32doit-devkit-v1", "esp32:esp32:esp32s3", "esp32:esp32:esp32c3",
+      "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_C031C6,opt=oslto", "STMicroelectronics:stm32:Nucleo_32:pnum=NUCLEO_L031K6,opt=oslto", "STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8",
     ] });
   });
 
@@ -42,7 +44,7 @@ describe("CppSession simSupported / simBuild", () => {
     assert.strictEqual(r.hex, HEX);
     assert.strictEqual(r.memory, null);
     assert.strictEqual(s.calls[0].port, null);
-    assert.deepStrictEqual(s.calls[1].opts, { exportBinaries: true });
+    assert.deepStrictEqual(s.calls[1].opts, { exportBinaries: true, properties: undefined });
     assert.strictEqual(s._tool, null);
   });
 
@@ -60,6 +62,37 @@ describe("CppSession simSupported / simBuild", () => {
     s._coreList = async () => [{ id: "arduino:avr", installedVersion: "1.8.8" }];
     await assert.rejects(s._simBuild(pico), /core not installed: rp2040:rp2040/);
     assert.strictEqual(s._tool, null);
+  });
+
+  // an ELF file with nothing but a symbol table
+  function elfWith(symbols) {
+    const names = Buffer.from("\0" + Object.keys(symbols).map((n) => n + "\0").join(""), "latin1");
+    const table = Buffer.alloc(16 * Object.keys(symbols).length), head = Buffer.alloc(52 + 3 * 40);
+    Object.entries(symbols).forEach(([n, [address, size]], i) => {
+      table.writeUInt32LE(names.indexOf(n + "\0"), i * 16); table.writeUInt32LE(address, i * 16 + 4); table.writeUInt32LE(size, i * 16 + 8);
+    });
+    head.writeUInt32LE(52, 32); head.writeUInt16LE(40, 46); head.writeUInt16LE(3, 48);
+    const section = (i, type, at, size, link) => [[4, type], [16, at], [20, size], [24, link]].forEach(([o, v]) => head.writeUInt32LE(v, 52 + i * 40 + o));
+    section(1, 2, head.length, table.length, 2); section(2, 3, head.length + table.length, names.length, 0);
+    return Buffer.concat([head, table, names]);
+  }
+
+  it("simBuild returns the whole flash of an ESP32, and where its radio functions are", async () => {
+    let symbols = { setup: [1, 2] };
+    const s = makeSession((dir) => {
+      for (const [ending, data] of Object.entries({ "bootloader.bin": "BOOT", "partitions.bin": "PART", bin: "APP", elf: elfWith(symbols) })) fs.writeFileSync(path.join(dir, `code.ino.${ending}`), data);
+      return "Success";
+    });
+    s._coreList = async () => [{ id: "esp32:esp32", installedVersion: "2.0.16" }];
+    const build = async (board) => (await s._simBuild({ fqbn: `esp32:esp32:${board}`, files: OK })).hex.split("\n").map((l) => Buffer.from(l, "base64").toString("latin1"));
+    const [flash, none] = await build("esp32doit-devkit-v1");
+    assert.deepStrictEqual([0, 0x1000, 0x8000, 0x10000].map((at) => flash.slice(at, at + 3)), ["\xff\xff\xff", "BOO", "PAR", "APP"]);
+    assert.strictEqual(none, undefined);
+    assert.deepStrictEqual(s.calls[1].opts.properties, ["build.f_cpu=80000000L"]);
+    symbols = { ...symbols, esp_bt_controller_init: [0x400d0000, 300] };
+    const [c3, radio] = await build("esp32c3");
+    assert.strictEqual(c3.slice(0, 4), "BOOT");
+    assert.strictEqual(radio, `esp_bt_controller_init ${0x400d0000} 300`);
   });
 
   it("simBuild rejects a board Nomo Sim does not have", async () => {

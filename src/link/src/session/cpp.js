@@ -8,6 +8,7 @@ const Arduino = require("../upload/arduino");
 const usbId = require("../lib/usb-id");
 const { resolveArduinoConfigFile } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
+const { esp32Program } = require("../lib/esp32-flash");
 
 // portLock memperbolehkan RE-ACQUIRE oleh owner yang sama
 // (port-lock.js:28 — `existing.owner !== owner` baru menolak).
@@ -26,7 +27,15 @@ const SIM_BOARDS = {
   "arduino:avr:mega": "hex",
   "ATTinyCore:avr:attinyx5:chip=85,clock=16pll": "hex",
   "rp2040:rp2040:rpipico:freq=50": "bin",
+  "esp32:esp32:esp32doit-devkit-v1": "esp32",
+  "esp32:esp32:esp32s3": "esp32s3",
+  "esp32:esp32:esp32c3": "esp32c3",
+  "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_C031C6,opt=oslto": "bin",
+  "STMicroelectronics:stm32:Nucleo_32:pnum=NUCLEO_L031K6,opt=oslto": "bin",
+  "STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8": "bin",
 };
+// The board has no menu for its clock; at 80 MHz the simulation is much faster (nomo-sim's esp32DevKit).
+const SIM_BUILD_PROPERTIES = { "esp32:esp32:esp32doit-devkit-v1": ["build.f_cpu=80000000L"] };
 const SIM_MAX_FILES = 32;
 const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
 const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
@@ -1268,13 +1277,15 @@ class CppSession extends Session {
     try {
       // Folder export dipakai ulang antar build: buang hex lama agar build
       // yang gagal tak pernah mengembalikan hex basi.
-      const hexPath = path.join(this._tool.exportDir(), `code.ino.${SIM_BOARDS[fqbn]}`);
+      const kind = SIM_BOARDS[fqbn], esp32 = kind.startsWith("esp32");
+      const hexPath = path.join(this._tool.exportDir(), `code.ino.${esp32 ? "bin" : kind}`);
       fs.rmSync(hexPath, { force: true });
-      const exit = await this._tool.build(files, [], { exportBinaries: true });
+      const exit = await this._tool.build(files, [], { exportBinaries: true, properties: SIM_BUILD_PROPERTIES[fqbn] });
       if (exit === "Aborted") throw new Error("Build aborted");
       if (exit !== "Success") throw new Error("Build failed");
       if (!fs.existsSync(hexPath)) throw new Error("Build produced no program");
-      return { hex: fs.readFileSync(hexPath, SIM_BOARDS[fqbn] === "bin" ? "base64" : "utf8"), memory: null };
+      if (esp32) return { hex: esp32Program(path.dirname(hexPath), "code.ino", kind), memory: null };
+      return { hex: fs.readFileSync(hexPath, kind === "bin" ? "base64" : "utf8"), memory: null };
     } finally {
       this._tool = null;
     }

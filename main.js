@@ -251,6 +251,7 @@ const createWindow = () => {
   // Paths this window's open/save dialogs returned: the only ones nomosim-file-save may write
   // to without asking again.
   nomoSimAllowedPaths = new Set();
+  win.on("closed", () => nomosimNet.close()); // also the window with a board's page
   win.maximize();
   if (!app.isPackaged) win.webContents.openDevTools();
   // Retry the initial GUI load if the dev link server is not accepting
@@ -668,6 +669,35 @@ ipcMain.handle("nomosim-file-save", async (event, args) => {
   const r = nomosimFiles.writeProject(target, text, fs);
   if (r.path) nomoSimAllowedPaths.add(r.path);
   return r;
+});
+
+// Its simulated Wi-Fi. Only while Nomo Sim is the page: leaving or reloading it closes every connection.
+const nomosimPage = require("./src/main/nomosim-page").createNomoSimPage({
+  BrowserWindow,
+  session: require("electron").session,
+});
+const nomosimNet = require("./src/main/nomosim-net").createNomoSimNet({
+  net: require("net"),
+  dgram: require("dgram"),
+  dns: require("dns"),
+  os: require("os"),
+  closed: () => nomosimPage.close(),
+  send: (message) => {
+    if (win && !win.isDestroyed()) win.webContents.send("nomosim-net-events", message);
+  },
+});
+ipcMain.on("nomosim-net", (event, records) => {
+  if (!fromMainWindow(event)) return;
+  if (!(records instanceof Uint8Array)) return nomosimNet.close();
+  if (!new URL(event.senderFrame.url).pathname.endsWith("/nomokit-sim/index.html")) return;
+  event.sender.removeListener("did-navigate", nomosimNet.close);
+  event.sender.once("did-navigate", nomosimNet.close);
+  nomosimNet.take(records);
+});
+
+ipcMain.on("nomosim-net-door", (event) => {
+  const url = fromMainWindow(event) && nomosimNet.door();
+  if (url) nomosimPage.open(url);
 });
 
 let currentPythonProc = null;

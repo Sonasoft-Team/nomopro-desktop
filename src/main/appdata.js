@@ -493,6 +493,7 @@ function ensureArduinoCliConfig(appRoot) {
           "https://arduino.esp8266.com/stable/package_esp8266com_index.json",
           "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json",
           "https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json",
+          "https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json",
           "https://drazzy.com/package_drazzy.com_index.json", // ATTinyCore, and the damellis one for its compiler
           "https://raw.githubusercontent.com/damellis/attiny/ide-1.6.x-boards-manager/package_damellis_attiny_index.json",
         ],
