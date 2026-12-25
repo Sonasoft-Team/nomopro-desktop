@@ -1021,7 +1021,8 @@ const persistentPythonSessions = new Map(); // sessionId -> { proc, pendingStdin
 // (30s) above: unlike the one-shot run flow, a persistent session backs a real
 // training job that can legitimately run for a long time, so this is a bound
 // on worst-case leakage, not a tight execution budget -- killing an
-// in-progress training run early would be worse than a slow leak.
+// in-progress training run early would be worse than a slow leak. It counts
+// idle time: any stdout/stdin traffic restarts it.
 const PERSISTENT_PYTHON_SESSION_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes
 
 const cleanupPersistentSession = (sessionId) => {
@@ -1074,7 +1075,15 @@ ipcMain.handle(
         // ignore
       }
     }
-    persistentPythonSessions.delete(sessionId);
+    cleanupPersistentSession(sessionId);
+
+    // Registered before the first await: the renderer writes the init payload
+    // right after calling startPersistent(), and probing the interpreters
+    // below can take seconds. Without an entry in the map those writes were
+    // answered "no-session" and lost, and the script then waited for its first
+    // stdin line forever.
+    const session = { proc: null, pendingStdin: [], timeout: null };
+    persistentPythonSessions.set(sessionId, session);
 
     const script = String(code || "");
     const candidates = getPythonCandidates();
@@ -1140,19 +1149,30 @@ ipcMain.handle(
       }
     }
 
+    if (persistentPythonSessions.get(sessionId) !== session) {
+      // Stopped (or the app is quitting) while the interpreters were probed.
+      if (proc) proc.kill("SIGKILL");
+      throw new Error("Python session was stopped before it started");
+    }
+
     if (!proc) {
+      cleanupPersistentSession(sessionId);
       throw new Error(
         `Python executable not found. Tried: ${candidates.join(", ")}`,
       );
     }
-
-    const session = { proc, pendingStdin: [] };
-    persistentPythonSessions.set(sessionId, session);
+    session.proc = proc;
 
     // Backstop timeout -- see PERSISTENT_PYTHON_SESSION_TIMEOUT_MS above.
-    session.timeout = setTimeout(() => {
+    // Restarted by every message in either direction, so it only ends sessions
+    // nobody uses any more, never a long training run that reports progress.
+    session.touch = () => {
+      if (session.timeout) clearTimeout(session.timeout);
+      session.timeout = setTimeout(killIdleSession, PERSISTENT_PYTHON_SESSION_TIMEOUT_MS);
+    };
+    const killIdleSession = () => {
       logger.warn(
-        `[Python:persistent:${sessionId}] exceeded ${PERSISTENT_PYTHON_SESSION_TIMEOUT_MS}ms backstop timeout; killing orphaned session`,
+        `[Python:persistent:${sessionId}] idle for ${PERSISTENT_PYTHON_SESSION_TIMEOUT_MS}ms; killing orphaned session`,
       );
       if (session.proc && !session.proc.killed) {
         try {
@@ -1163,10 +1183,12 @@ ipcMain.handle(
           );
         }
       }
-    }, PERSISTENT_PYTHON_SESSION_TIMEOUT_MS);
+    };
+    session.touch();
 
     let stdoutBuffer = "";
     proc.stdout.on("data", (chunk) => {
+      session.touch();
       const text = String(chunk || "");
       stdoutBuffer += text;
       const lines = stdoutBuffer.split(/\r?\n/);
@@ -1217,7 +1239,10 @@ ipcMain.handle(
           line: stderrBuffer,
         });
       }
-      cleanupPersistentSession(sessionId);
+      if (persistentPythonSessions.get(sessionId) === session) {
+        cleanupPersistentSession(sessionId);
+      }
+      if (session.timeout) clearTimeout(session.timeout);
       if (win && win.webContents) {
         win.webContents.send("nomopro-python-persistent-exit", {
           sessionId,
@@ -1248,6 +1273,7 @@ ipcMain.handle(
       return { written: false, reason: "no-session" };
     }
     if (safeWriteStdin(session.proc, String(data))) {
+      session.touch();
       return { written: true };
     }
     // Process hasn't finished spawning yet -- queue it, it'll be flushed

@@ -83,6 +83,16 @@ try {
     mainSource.includes("nomopro-python-persistent-stop"),
     "main.js must register nomopro-python-persistent-stop handler",
   );
+  {
+    // Writes sent while the interpreters are probed must be queued, not answered "no-session".
+    const start = mainSource.indexOf('"nomopro-python-start-persistent"');
+    const registered = mainSource.indexOf("persistentPythonSessions.set(sessionId, session)", start);
+    const firstAwait = mainSource.indexOf("await ", start);
+    require("assert").ok(
+      registered > start && registered < firstAwait,
+      "a persistent Python session must be registered before the first await",
+    );
+  }
   require("assert").ok(
     mainSource.includes("nomopro-python-version"),
     "main.js must register nomopro-python-version handler",
