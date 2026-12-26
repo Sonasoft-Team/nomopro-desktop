@@ -6,6 +6,8 @@ const {
   guardChildStdin,
   safeWriteStdin,
 } = require("./src/main/python-stdin");
+const { ideIpcMain, DEV_FLAG } = require("./src/main/ide-frame");
+const { guardNewWindows } = require("./src/main/new-windows");
 
 // Backstop: writing to any child process's stdin after its read end closed
 // raises an async EPIPE on the stream. The per-spawn guards above cover the
@@ -192,7 +194,6 @@ const loadInitialPage = ({ direct = false } = {}) => {
     doLoad();
   }
 };
-app.commandLine.appendSwitch("ignore-certificate-errors");
 const createWindow = () => {
   win = new BrowserWindow({
     webPreferences: {
@@ -204,12 +205,14 @@ const createWindow = () => {
       // so page JS still has no Node access.
       nodeIntegrationInSubFrames: true,
       preload: path.join(__dirname, "preload.js"),
+      additionalArguments: app.isPackaged ? [] : [DEV_FLAG],
     },
     icon: path.join(__dirname, "/src/assets/img/nomokit.png"),
     title: "Nomokit-Desktop" + " - " + "v" + app.getVersion(),
     // Matches the loading page, so there is no white flash before it paints.
     backgroundColor: "#f5f7fb",
   });
+  guardNewWindows(win.webContents, shell);
   // Show a loading screen at once. The setup below (IPC handlers, menu, link server with its native
   // modules) runs on this thread and takes ~0.5 s on a fast Mac, more on Windows; doing it first left
   // a blank, unresponsive window. It now starts after the loading page has painted.
@@ -324,7 +327,7 @@ const createWindow = () => {
     // throw here skipped loadInitialPage() and left a blank window.
     try {
       const { startLink: _startLink } = require("./src/main/link");
-      link = _startLink({ win });
+      link = _startLink({ win, dev: !app.isPackaged });
     } catch (err) {
       logger.warn("Link server failed to start: " + (err.message || err));
       link = null;
@@ -566,6 +569,8 @@ const setMenu = () => _setMenu({ win, appRoot, app });
 
 // ---- Hardened Python runner IPC for renderer bridge ----
 const { ipcMain } = require("electron");
+// Same, but refuses every frame except the IDE's top one: these handlers run Python on this computer.
+const ideIpc = ideIpcMain();
 const childProcess = require("child_process");
 
 // Checks that a Python candidate runs, WITHOUT blocking the main process. These checks used
@@ -770,7 +775,7 @@ const cleanupBeforeInstallUpdate = async () => {
   }
 };
 
-ipcMain.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
+ideIpc.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
   // Kill any existing process first
   killCurrentPython();
 
@@ -1002,7 +1007,7 @@ ipcMain.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
   });
 });
 
-ipcMain.handle("nomopro-python-write-stdin", async (event, data) => {
+ideIpc.handle("nomopro-python-write-stdin", async (event, data) => {
   logger.info("[Python-writeStdin] proc exists:", !!currentPythonProc);
   if (safeWriteStdin(currentPythonProc, String(data) + "\n")) {
     return { written: true };
@@ -1011,7 +1016,7 @@ ipcMain.handle("nomopro-python-write-stdin", async (event, data) => {
   return { written: false, reason: "no-process-or-stdin" };
 });
 
-ipcMain.handle("nomopro-python-stop", async () => {
+ideIpc.handle("nomopro-python-stop", async () => {
   if (currentPythonProc && !currentPythonProc.killed) {
     try {
       currentPythonProc.kill("SIGKILL");
@@ -1032,7 +1037,7 @@ ipcMain.handle("nomopro-python-stop", async () => {
   return { stopped: false, reason: "no-process" };
 });
 
-ipcMain.handle("get-python-candidates", async () => {
+ideIpc.handle("get-python-candidates", async () => {
   return getPythonCandidates();
 });
 
@@ -1098,7 +1103,7 @@ const killAllPersistentPythonSessions = () => {
 
 app.on("before-quit", killAllPersistentPythonSessions);
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-start-persistent",
   async (event, { sessionId, code }) => {
     if (!sessionId) throw new Error("sessionId is required");
@@ -1304,7 +1309,7 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-persistent-write-stdin",
   async (event, { sessionId, data }) => {
     const session = persistentPythonSessions.get(sessionId);
@@ -1322,7 +1327,7 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-persistent-stop",
   async (event, { sessionId }) => {
     const session = persistentPythonSessions.get(sessionId);
@@ -1344,7 +1349,7 @@ ipcMain.handle(
 // ---- Python version check (independent of both the legacy single-slot run
 // and the persistent-session map above, so it never kills or interferes with
 // either) ----
-ipcMain.handle("nomopro-python-version", async () => {
+ideIpc.handle("nomopro-python-version", async () => {
   const candidates = getPythonCandidates();
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];

@@ -13,7 +13,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const logger = require("./logger");
-const { ipcMain } = require("electron");
+const ipcMain = require("./ide-frame").ideIpcMain(); // refuses other frames than the IDE
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const patternForPackage = (name) => escapeRegex(name).replace(/[-_]/g, "[-_]");

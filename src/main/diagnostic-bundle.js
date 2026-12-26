@@ -13,7 +13,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const logger = require("./logger");
-const { ipcMain } = require("electron");
+const ipcMain = require("./ide-frame").ideIpcMain(); // refuses other frames than the IDE
 const { walkDirSize } = require("./utils");
 
 /**
@@ -450,7 +450,6 @@ const collectDiagnostics = async (event, { appRoot }) => {
     "pip-show",
     "pip-cache-info",
     "pip-cache-clear",
-    "pip-run-in-venv",
     "pip-ensure-venv",
     "pip-reset-python-cache",
     "project-deps-generate",
@@ -492,7 +491,7 @@ const collectDiagnostics = async (event, { appRoot }) => {
       scanDirs.push(...files);
     }
     const registeredHandlers = new Set();
-    const handleRegex = /ipcMain\.handle\(["']([\w-]+)["']/g;
+    const handleRegex = /(?:ipcMain|ideIpc)\.handle\(\s*["']([\w-]+)["']/g;
     for (const filePath of scanDirs) {
       if (!fs.existsSync(filePath)) continue;
       const content = fs.readFileSync(filePath, "utf8");

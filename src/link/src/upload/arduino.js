@@ -8,6 +8,7 @@ const {
   resolveArduinoConfigFile,
 } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
+const { resolveFqbn, pathInside, assertSketchFiles } = require("../lib/sketch-input");
 
 const AVRDUDE_STDOUT_GREEN_START = /Reading \||Writing \|/g;
 const AVRDUDE_STDOUT_GREEN_END = /%/g;
@@ -54,17 +55,14 @@ class Arduino {
 
       // If the fqbn is an object means the value of this parameter is
       // different under different systems.
-      if (typeof this._config.fqbn === "object") {
-        this._config.fqbn = this._config.fqbn[os.platform()];
-      }
+      this._config.fqbn = resolveFqbn(this._config.fqbn);
 
       const projectPathName = `${this._config.fqbn.replace(/:/g, "_")}_project`
         .split(/_/)
         .splice(0, 3)
         .join("_");
-      this._projectfilePath = path.join(
-        userDataPath,
-        "arduino",
+      this._projectfilePath = pathInside(
+        path.join(userDataPath, "arduino"),
         projectPathName,
       );
 
@@ -136,15 +134,14 @@ class Arduino {
           }
           const refused = Object.keys(code).find((name) => COMPILER_OPTIONS_RE.test(name));
           if (refused) return reject(new Error(`a sketch may not contain ${refused}: it sets compiler options`));
+          assertSketchFiles(code);
           // Folder sketch dipakai ulang antar build. Bersihkan dulu supaya
           // file yang dihapus/di-rename di frontend tidak tetap ikut
           // ter-compile.
           fs.rmSync(this._codeFolderPath, { recursive: true, force: true });
           fs.mkdirSync(this._codeFolderPath, { recursive: true });
           for (const name of Object.keys(code)) {
-            const safe = path.basename(name);
-            if (safe !== name) continue; // tolak path traversal
-            fs.writeFileSync(path.join(this._codeFolderPath, safe), code[name]);
+            fs.writeFileSync(pathInside(this._codeFolderPath, name), code[name]);
           }
         } else {
           fs.writeFileSync(this._codefilePath, code);
@@ -397,10 +394,9 @@ class Arduino {
   }
 
   flashRealtimeFirmware() {
-    const firmwarePath = path.join(
-      this._arduinoPath,
-      "../../firmwares/arduino",
-      this._config.firmware,
+    const firmwarePath = pathInside(
+      path.join(this._arduinoPath, "../../firmwares/arduino"),
+      String(this._config.firmware),
     );
     // No read-back verify for the prebuilt realtime image: on Uno boards the ~27 KB write
     // completes, then the long read-back drops out part-way ("programmer is out of sync",

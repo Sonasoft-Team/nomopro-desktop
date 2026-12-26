@@ -11,7 +11,7 @@ const { spawnSync } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const logger = require("./logger");
-const { ipcMain } = require("electron");
+const ipcMain = require("./ide-frame").ideIpcMain(); // refuses other frames than the IDE
 const { walkDirSize, copyRecursive } = require("./utils");
 
 /**

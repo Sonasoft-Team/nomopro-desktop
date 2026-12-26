@@ -79,9 +79,8 @@ class OpenBlockLink extends Emitter {
    * Construct a OpenBlock link server object.
    * @param {string} userDataPath - the path to save user data.
    * @param {string} toolsPath - the path of build and flash tools.
-   * @param {string} [key] - what the app's own pages show (lib/who-may-connect.js).
    */
-  constructor(userDataPath, toolsPath, key) {
+  constructor(userDataPath, toolsPath) {
     super();
 
     if (userDataPath) {
@@ -101,9 +100,10 @@ class OpenBlockLink extends Emitter {
     this._httpServer = http.createServer();
     this._socketServer = new Server({
       server: this._httpServer,
+      // The app puts its stricter check in this one's place (src/main/who-may-connect.js, guardLink).
       verifyClient: ({ req }) => {
         const { pathname } = url.parse(req.url);
-        const allowed = mayConnect(pathname, req.headers, key);
+        const allowed = mayConnect(pathname, req.headers);
         if (!allowed) this.emit("refused", { pathname, origin: req.headers.origin });
         return allowed;
       },

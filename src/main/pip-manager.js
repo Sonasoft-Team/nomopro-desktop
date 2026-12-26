@@ -54,7 +54,7 @@ const run = (cmd, args, opts = {}) =>
 const path = require("path");
 const fs = require("fs");
 const logger = require("./logger");
-const { ipcMain } = require("electron");
+const ipcMain = require("./ide-frame").ideIpcMain(); // refuses other frames than the IDE
 const { walkDirSize } = require("./utils");
 const { cachePackage } = require("./offline-cache");
 
@@ -1101,49 +1101,6 @@ const clearWheelCache = async (event, { appRoot }) => {
 };
 
 /**
- * Execute a Python script using the virtualenv python (with all installed packages available)
- */
-const runInVenv = async (event, { appRoot, code }) => {
-  const venvResult = await ensureVirtualEnv(appRoot);
-  if (!venvResult.success) {
-    return venvResult;
-  }
-
-  return new Promise((resolve) => {
-    const proc = spawn(venvResult.venvPaths.python, ["-u", "-c", code], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 30000,
-    });
-
-    let stdout = "";
-    let stderr = "";
-
-    proc.stdout.on("data", (chunk) => {
-      stdout += String(chunk || "");
-    });
-    proc.stdout.on("error", (err) =>
-      logger.warn(`runInVenv stdout error: ${err.message}`),
-    );
-
-    proc.stderr.on("data", (chunk) => {
-      stderr += String(chunk || "");
-    });
-    proc.stderr.on("error", (err) =>
-      logger.warn(`runInVenv stderr error: ${err.message}`),
-    );
-
-    proc.on("close", (code) => {
-      resolve({ success: code === 0, exitCode: code, stdout, stderr });
-    });
-
-    proc.on("error", (err) => {
-      resolve({ success: false, error: err.message });
-    });
-  });
-};
-
-/**
  * Register all pip IPC handlers
  */
 const registerPipHandlers = ({ appRoot, win, bundledPythonDir }) => {
@@ -1184,10 +1141,6 @@ const registerPipHandlers = ({ appRoot, win, bundledPythonDir }) => {
 
   ipcMain.handle("pip-cache-clear", async (event) => {
     return clearWheelCache(event, { appRoot });
-  });
-
-  ipcMain.handle("pip-run-in-venv", async (event, { code }) => {
-    return runInVenv(event, { appRoot, code });
   });
 
   ipcMain.handle("pip-ensure-venv", async () => {
