@@ -9,6 +9,7 @@ const usbId = require("../lib/usb-id");
 const { resolveArduinoConfigFile } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
 const { esp32Program } = require("../lib/esp32-flash");
+const { RECORD_FILES, assertOnlyOwnFiles, keepForNextBuild } = require("../lib/compiled-files");
 
 // portLock memperbolehkan RE-ACQUIRE oleh owner yang sama
 // (port-lock.js:28 — `existing.owner !== owner` baru menolak).
@@ -36,14 +37,17 @@ const SIM_BOARDS = {
 };
 // The board has no menu for its clock; at 80 MHz the simulation is much faster (nomo-sim's esp32DevKit).
 const SIM_BUILD_PROPERTIES = { "esp32:esp32:esp32doit-devkit-v1": ["build.f_cpu=80000000L"] };
+// The first ESP32 program also compiles the core, which takes minutes on a slow laptop. nomo-sim waits a little longer.
+const SIM_BUILD_TIMEOUT_MS = 5 * 60 * 1000;
 const SIM_MAX_FILES = 32;
 const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
 const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
 const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
 
 // A Nomo Sim project may come from anybody, and its program is compiled on this computer: it must not carry
-// other files of this computer into the program. An extra layer only: text checks can be got around (macros,
-// pasted strings, #include MACRO), so what really protects is that a program asks before it uses the network.
+// other files of this computer into the program. This check is only the early, readable answer: text checks can
+// be got around (macros, pasted strings, #include MACRO). For the boards with a network, compiled-files.js
+// checks what the compiler really read; the others can't send anything.
 const ASM_FILE_RE = /\.incbin\b|(?:^|["'\s;]|\\[nrt])\.include\b/i;
 const INCLUDE_RE = /(?:#|%:)\s*(?:include|include_next|import|embed)\s*[<"]([^>"\n]*)|__has_(?:include|include_next|embed)\s*\(\s*[<"]([^>"\n]*)/g;
 const OUTSIDE_RE = /^\s*(?:[\\/~]|[A-Za-z]:)|(?:^|[\\/])\s*\.\.(?:[\\/]|$)/;
@@ -1262,20 +1266,28 @@ class CppSession extends Session {
       throw new Error(`core not installed: ${core}`);
     }
     if (this._tool) throw new Error("another operation is running");
-    this._tool = this._newArduino(fqbn, null);
+    const tool = (this._tool = this._newArduino(fqbn, null));
+    let late = false;
+    const timer = setTimeout(() => { late = true; tool.abortUpload(); }, this._simBuildTimeout ?? SIM_BUILD_TIMEOUT_MS);
     try {
       // Folder export dipakai ulang antar build: buang hex lama agar build
       // yang gagal tak pernah mengembalikan hex basi.
       const kind = SIM_BOARDS[fqbn], esp32 = kind.startsWith("esp32");
       const hexPath = path.join(this._tool.exportDir(), `code.ino.${esp32 ? "bin" : kind}`);
       fs.rmSync(hexPath, { force: true });
-      const exit = await this._tool.build(files, [], { exportBinaries: true, properties: SIM_BUILD_PROPERTIES[fqbn] });
+      const exit = await this._tool.build(files, [], { exportBinaries: true, properties: esp32 ? [...(SIM_BUILD_PROPERTIES[fqbn] ?? []), ...RECORD_FILES] : SIM_BUILD_PROPERTIES[fqbn] });
+      if (late) throw new Error("Build took too long");
       if (exit === "Aborted") throw new Error("Build aborted");
       if (exit !== "Success") throw new Error("Build failed");
       if (!fs.existsSync(hexPath)) throw new Error("Build produced no program");
+      if (esp32) {
+        assertOnlyOwnFiles(tool.buildDir(), tool.sourceDirs());
+        keepForNextBuild(tool.buildDir());
+      }
       if (esp32) return { hex: esp32Program(path.dirname(hexPath), "code.ino", kind), memory: null };
       return { hex: fs.readFileSync(hexPath, kind === "bin" ? "base64" : "utf8"), memory: null };
     } finally {
+      clearTimeout(timer);
       this._tool = null;
     }
   }

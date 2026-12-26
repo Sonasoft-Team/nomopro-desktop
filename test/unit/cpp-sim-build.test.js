@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 
 const CppSession = require("../../src/link/src/session/cpp");
+const { RECORD_FILES } = require("../../src/link/src/lib/compiled-files");
 
 const HEX = ":100000000C9434000C9446000C9446000C94460095\n:00000001FF\n";
 const OK = { "code.ino": "void setup(){}\nvoid loop(){}\n" };
@@ -18,6 +19,9 @@ function makeSession(buildImpl) {
     s.calls.push({ fqbn, port });
     return {
       exportDir: () => dir,
+      buildDir: () => path.join(dir, "build"),
+      sourceDirs: () => [dir],
+      abortUpload: () => s.aborted(),
       build: async (files, lib, opts) => {
         s.calls.push({ files, opts });
         return buildImpl ? buildImpl(dir, files, opts) : (fs.writeFileSync(path.join(dir, "code.ino.hex"), HEX), "Success");
@@ -78,9 +82,12 @@ describe("CppSession simSupported / simBuild", () => {
   }
 
   it("simBuild returns the whole flash of an ESP32, and where its radio functions are", async () => {
-    let symbols = { setup: [1, 2] };
+    let symbols = { setup: [1, 2] }, read = "code.ino.cpp";
     const s = makeSession((dir) => {
       for (const [ending, data] of Object.entries({ "bootloader.bin": "BOOT", "partitions.bin": "PART", bin: "APP", elf: elfWith(symbols) })) fs.writeFileSync(path.join(dir, `code.ino.${ending}`), data);
+      const object = path.join(dir, "build", "sketch", "code.ino.cpp.o");
+      fs.mkdirSync(path.dirname(object), { recursive: true });
+      for (const ending of ["", ".all.d", ".as.d"]) fs.writeFileSync(object + ending, `${object}: ${read}\n`);
       return "Success";
     });
     s._coreList = async () => [{ id: "esp32:esp32", installedVersion: "2.0.16" }];
@@ -88,11 +95,22 @@ describe("CppSession simSupported / simBuild", () => {
     const [flash, none] = await build("esp32doit-devkit-v1");
     assert.deepStrictEqual([0, 0x1000, 0x8000, 0x10000].map((at) => flash.slice(at, at + 3)), ["\xff\xff\xff", "BOO", "PAR", "APP"]);
     assert.strictEqual(none, undefined);
-    assert.deepStrictEqual(s.calls[1].opts.properties, ["build.f_cpu=80000000L"]);
+    assert.deepStrictEqual(s.calls[1].opts.properties, ["build.f_cpu=80000000L", ...RECORD_FILES]);
     symbols = { ...symbols, esp_bt_controller_init: [0x400d0000, 300] };
     const [c3, radio] = await build("esp32c3");
     assert.strictEqual(c3.slice(0, 4), "BOOT");
     assert.strictEqual(radio, `esp_bt_controller_init ${0x400d0000} 300`);
+    read = "/etc/passwd";
+    await assert.rejects(build("esp32c3"), /outside the project: \/etc\/passwd/);
+  });
+
+  it("simBuild stops a compile that takes too long, and the next one can start", async () => {
+    let stop;
+    const s = makeSession(() => new Promise((resolve) => { stop = () => resolve("Aborted"); }));
+    s.aborted = () => stop();
+    s._simBuildTimeout = 20;
+    await assert.rejects(s._simBuild({ fqbn: "arduino:avr:uno", files: OK }), /took too long/);
+    assert.strictEqual(s._tool, null);
   });
 
   it("simBuild rejects a board Nomo Sim does not have", async () => {

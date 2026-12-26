@@ -325,7 +325,7 @@ console.log("\n--- Nomo Sim simBuild unit tests ---");
 if (fs.existsSync(MOCHA)) {
   const simResult = spawnSync(
     process.execPath,
-    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js")],
+    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js"), path.join(__dirname, "unit", "compiled-files.test.js")],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
