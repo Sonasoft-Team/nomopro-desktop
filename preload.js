@@ -1,4 +1,5 @@
 const { shell, ipcRenderer, contextBridge } = require("electron");
+const { isIdeUrl, DEV_FLAG } = require("./src/main/ide-frame");
 
 const registeredListeners = new Map();
 
@@ -91,6 +92,13 @@ window.addEventListener("DOMContentLoaded", async () => {
 
 const appDir = __dirname;
 
+// The bridges that run Python or pip are only for the IDE itself. This preload also runs in every iframe
+// (Jr, ML, C++) and in Nomo Sim. Main checks the caller again (src/main/ide-frame.js).
+const isIde =
+  process.isMainFrame &&
+  isIdeUrl(window.location.href, { appRoot: __dirname, dev: process.argv.includes(DEV_FLAG) });
+const ideOnly = (bridge) => (isIde ? bridge : undefined);
+
 contextBridge.exposeInMainWorld("electronAPI", {
   // Method to get app path for local file loading
   getAppPath: () => appDir,
@@ -99,9 +107,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     reportRendererError("manual", payload || {});
   },
   // Python candidates (virtualenv priority)
-  getPythonCandidates: async () => {
+  getPythonCandidates: ideOnly(async () => {
     return await ipcRenderer.invoke("get-python-candidates");
-  },
+  }),
   // Send-based getUserData (renderer uses responseUserData event pattern)
   getUserData: () => {
     ipcRenderer.send("getUserData", "");
@@ -162,7 +170,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
   },
   // Pip package management API
-  pip: {
+  pip: ideOnly({
     install: async (packageName, options = {}) => {
       return await ipcRenderer.invoke("pip-install", {
         packageName,
@@ -186,9 +194,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
     clearCache: async () => {
       return await ipcRenderer.invoke("pip-cache-clear");
-    },
-    runInVenv: async (code) => {
-      return await ipcRenderer.invoke("pip-run-in-venv", { code });
     },
     ensureVenv: async () => {
       return await ipcRenderer.invoke("pip-ensure-venv");
@@ -225,9 +230,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     search: async (query) => {
       return await ipcRenderer.invoke("pip-search", { query });
     },
-  },
+  }),
   // Project dependency profile API (Phase 7)
-  projectDeps: {
+  projectDeps: ideOnly({
     generate: async (projectId) => {
       return await ipcRenderer.invoke("project-deps-generate", { projectId });
     },
@@ -257,9 +262,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
         projectId,
       });
     },
-  },
+  }),
   // Safe install mode API (Phase 7)
-  safeInstall: {
+  safeInstall: ideOnly({
     classify: async (packageName) => {
       return await ipcRenderer.invoke("safe-install-classify", { packageName });
     },
@@ -272,9 +277,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     getAllowlist: async () => {
       return await ipcRenderer.invoke("safe-install-allowlist");
     },
-  },
+  }),
   // Diagnostic bundle API (Phase 7)
-  diagnostic: {
+  diagnostic: ideOnly({
     collect: async () => {
       return await ipcRenderer.invoke("diagnostic-collect");
     },
@@ -286,9 +291,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
         format: options?.format || "txt",
       });
     },
-  },
+  }),
   // Offline wheel cache API (Phase 7)
-  offlineCache: {
+  offlineCache: ideOnly({
     getInfo: async () => {
       return await ipcRenderer.invoke("offline-cache-info");
     },
@@ -301,9 +306,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     remove: async (packageName) => {
       return await ipcRenderer.invoke("offline-cache-remove", { packageName });
     },
-  },
+  }),
   // Recovery mode API (Phase 7)
-  recovery: {
+  recovery: ideOnly({
     verifyPython: async () => {
       return await ipcRenderer.invoke("recovery-verify-python");
     },
@@ -316,7 +321,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     verifyShortcuts: async () => {
       return await ipcRenderer.invoke("recovery-verify-shortcuts");
     },
-  },
+  }),
   // Nomo Sim standalone window (main.js nomosim-* channels)
   nomoSim: {
     open: async (opts) => {
@@ -333,9 +338,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveFile: async (args) => {
       return await ipcRenderer.invoke("nomosim-file-save", args);
     },
+    // The network of a simulated ESP32: src/main/nomosim-net.js
+    net: {
+      send: (records) => ipcRenderer.send("nomosim-net", records),
+      close: () => ipcRenderer.send("nomosim-net", null),
+      openDoor: () => ipcRenderer.send("nomosim-net-door"), // the board's web page, in a window of its own
+      onEvents: (cb) => {
+        const listener = (_event, message) => cb(message);
+        ipcRenderer.on("nomosim-net-events", listener);
+        return () => ipcRenderer.removeListener("nomosim-net-events", listener);
+      },
+    },
   },
   // NLP API (desktop-only extension)
-  nlp: {
+  nlp: ideOnly({
     sentiment: async (text) => {
       return await ipcRenderer.invoke("nlp:sentiment", text);
     },
@@ -392,7 +408,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     downloadCsvTemplate: async () => {
       return await ipcRenderer.invoke("nlp:download-csv-template");
     },
-  },
+  }),
 });
 
 // Expose platformInfo for renderer detection
@@ -401,7 +417,7 @@ contextBridge.exposeInMainWorld("platformInfo", {
 });
 
 // Bridge for desktop python runner expected by renderer
-contextBridge.exposeInMainWorld("nomoproDesktopPython", {
+const pythonBridge = {
   runPythonCode: async (code, opts) => {
     const timeoutMs =
       opts && typeof opts.timeoutMs === "number" ? opts.timeoutMs : undefined;
@@ -529,7 +545,8 @@ contextBridge.exposeInMainWorld("nomoproDesktopPython", {
   getVersion: async () => {
     return await ipcRenderer.invoke("nomopro-python-version");
   },
-});
+};
+if (isIde) contextBridge.exposeInMainWorld("nomoproDesktopPython", pythonBridge);
 
 // Note: window.electronAPI is exposed once near the top of this file
 // (including getAppPath). Do NOT expose "electronAPI" again here —

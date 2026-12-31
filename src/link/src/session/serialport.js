@@ -409,16 +409,15 @@ class SerialportSession extends Session {
 
     switch (config.type) {
       case "arduino":
-        this.tool = new Arduino(
-          this.peripheral.path,
-          config,
-          this.userDataPath,
-          this.toolsPath,
-          this.sendstd.bind(this),
-          this.sendRemoteRequest.bind(this),
-        );
-
         try {
+          this.tool = new Arduino(
+            this.peripheral.path,
+            config,
+            this.userDataPath,
+            this.toolsPath,
+            this.sendstd.bind(this),
+            this.sendRemoteRequest.bind(this),
+          );
           this.sendRemoteRequest("setUploadAbortEnabled", true);
           const exitCode = await this.tool.build(code, library);
           if (exitCode === "Success") {
@@ -651,14 +650,14 @@ class SerialportSession extends Session {
   async uploadFirmware(params) {
     switch (params.type) {
       case "arduino":
-        this.tool = new Arduino(
-          this.peripheral.path,
-          params,
-          this.userDataPath,
-          this.toolsPath,
-          this.sendstd.bind(this),
-        );
         try {
+          this.tool = new Arduino(
+            this.peripheral.path,
+            params,
+            this.userDataPath,
+            this.toolsPath,
+            this.sendstd.bind(this),
+          );
           this.sendstd(`${ansi.clear}Disconnect serial port\n`);
           await this.disconnect();
           this.sendstd(

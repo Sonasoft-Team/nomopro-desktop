@@ -8,6 +8,9 @@ const Arduino = require("../upload/arduino");
 const usbId = require("../lib/usb-id");
 const { resolveArduinoConfigFile } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
+const { esp32Program } = require("../lib/esp32-flash");
+const { RECORD_FILES, assertOnlyOwnFiles, keepForNextBuild } = require("../lib/compiled-files");
+const { resolveFqbn, assertSketchFiles, SKETCH_FILE_EXT } = require("../lib/sketch-input");
 
 // portLock memperbolehkan RE-ACQUIRE oleh owner yang sama
 // (port-lock.js:28 — `existing.owner !== owner` baru menolak).
@@ -18,33 +21,64 @@ const traceLog = require("../lib/trace-log");
 const CPP_API_VERSION = 1;
 
 // Nomo Sim: satu-satunya board yang didukung simulator.
-const SIM_FQBN = "arduino:avr:uno";
+// The boards Nomo Sim has (nomo-sim src/parts/board/*/board.js: fqbn) -> what its emulator loads:
+// the .hex as it is, or the .bin as base64.
+const SIM_BOARDS = {
+  "arduino:avr:uno": "hex",
+  "arduino:avr:nano": "hex",
+  "arduino:avr:mega": "hex",
+  "ATTinyCore:avr:attinyx5:chip=85,clock=16pll": "hex",
+  "rp2040:rp2040:rpipico:freq=50": "bin",
+  "esp32:esp32:esp32doit-devkit-v1": "esp32",
+  "esp32:esp32:esp32s3": "esp32s3",
+  "esp32:esp32:esp32c3": "esp32c3",
+  "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_C031C6,opt=oslto": "bin",
+  "STMicroelectronics:stm32:Nucleo_32:pnum=NUCLEO_L031K6,opt=oslto": "bin",
+  "STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8": "bin",
+};
+// The board has no menu for its clock; at 80 MHz the simulation is much faster (nomo-sim's esp32DevKit).
+const SIM_BUILD_PROPERTIES = { "esp32:esp32:esp32doit-devkit-v1": ["build.f_cpu=80000000L"] };
+// The first ESP32 program also compiles the core, which takes minutes on a slow laptop. nomo-sim waits a little longer.
+const SIM_BUILD_TIMEOUT_MS = 5 * 60 * 1000;
 const SIM_MAX_FILES = 32;
 const SIM_MAX_TOTAL_BYTES = 1024 * 1024;
 const SIM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
 const SIM_EXT_RE = /\.(ino|h|hpp|cpp|c|cc)$/;
 
+// A Nomo Sim project may come from anybody, and its program is compiled on this computer: it must not carry
+// other files of this computer into the program. This check is only the early, readable answer: text checks can
+// be got around (macros, pasted strings, #include MACRO). For the boards with a network, compiled-files.js
+// checks what the compiler really read; the others can't send anything.
+const ASM_FILE_RE = /\.incbin\b|(?:^|["'\s;]|\\[nrt])\.include\b/i;
+const INCLUDE_RE = /(?:#|%:)\s*(?:include|include_next|import|embed)\s*[<"]([^>"\n]*)|__has_(?:include|include_next|embed)\s*\(\s*[<"]([^>"\n]*)/g;
+const OUTSIDE_RE = /^\s*(?:[\\/~]|[A-Za-z]:)|(?:^|[\\/])\s*\.\.(?:[\\/]|$)/;
+function withoutComments(text) { // not a regular expression: those take minutes on a file full of "/*"
+  let out = "", at = 0;
+  for (;;) {
+    const from = text.indexOf("/*", at), to = from < 0 ? -1 : text.indexOf("*/", from + 2);
+    if (to < 0) return out + text.slice(at);
+    out += text.slice(at, from) + " ";
+    at = to + 2;
+  }
+}
+function readsOtherFiles(source) {
+  const text = withoutComments(source.replace(/\\\r?\n/g, "")); // and with lines that go on joined
+  if (ASM_FILE_RE.test(text) || ASM_FILE_RE.test(source)) return true;
+  return [...text.matchAll(INCLUDE_RE), ...source.matchAll(INCLUDE_RE)].some((m) => OUTSIDE_RE.test(m[1] ?? m[2]));
+}
+
 const LOCK_OWNER_UPLOAD = "cpp-session:upload";
 const LOCK_OWNER_MONITOR = "cpp-session:monitor";
 
-// Origin browser tak bisa dipalsukan (WebSocket tidak bisa set header Origin).
-// null = iframe file:// pada build prod.
-// undefined = klien non-browser (wscat/curl) — diizinkan setelah pertimbangan
-// sadar: proses lokal sudah punya akses FS lebih besar dari ini. Ini TIDAK
-// melindungi dari peer di LAN (server masih bind 0.0.0.0) — lihat Tahap 2.
-const ALLOWED_ORIGINS = new Set([
-  "null", // iframe file:// (spec)
-  "file://", // Chromium kadang kirim ini untuk dokumen file://
-  "http://127.0.0.1:8601",
-  "http://localhost:8601",
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:5174", // Nomo Sim (Vite dev)
-  "http://127.0.0.1:5174",
-]);
-
 const SKETCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
-const SKETCH_FILE_EXT = [".ino", ".h", ".hpp", ".cpp", ".c", ".cc", ".S"];
+
+// configSet: only the switches in Nomo C++'s Preferences, and only on or off. Any other key could point
+// arduino-cli at other folders, servers or tools without asking the user.
+const CONFIG_SWITCHES = new Set([
+  "sketch.always_export_binaries",
+  "library.enable_unsafe_install",
+  "metrics.enabled",
+]);
 
 const CLI_TIMEOUT_MS = 30000;
 const CLI_INSTALL_TIMEOUT_MS = 30 * 60 * 1000; // core/lib install: download besar
@@ -54,7 +88,7 @@ const CLI_INSTALL_TIMEOUT_MS = 30 * 60 * 1000; // core/lib install: download bes
 const CLI_INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
 class CppSession extends Session {
-  constructor(socket, userDataPath, toolsPath, request) {
+  constructor(socket, userDataPath, toolsPath) {
     super(socket);
 
     this.userDataPath = userDataPath;
@@ -78,25 +112,6 @@ class CppSession extends Session {
     this._monitorPort = null;
     this._monitorClosing = false;
     this._installChild = null;
-
-    // Cek origin PALING AKHIR, setelah semua field siap. `super()` sudah
-    // memasang listener 'message'; kalau close() belum tuntas, pesan berikutnya
-    // bisa menyentuh field yang belum di-assign.
-    const origin = request && request.headers && request.headers.origin;
-    if (!this._originAllowed(origin)) {
-      traceLog.trace("ws", `cpp rejected connection origin="${origin}"`);
-      socket.close(1008, "origin not allowed");
-      return;
-    }
-    traceLog.trace("ws", `cpp connection accepted origin="${origin}"`);
-  }
-
-  _originAllowed(origin) {
-    // Non-browser (tak ada Origin): diizinkan — server bind 127.0.0.1 (G5).
-    if (origin === undefined || origin === null || origin === "") return true;
-    // Dokumen lokal Electron: spec "null", Chromium bisa kirim "file://..." .
-    if (origin === "null" || String(origin).startsWith("file:")) return true;
-    return ALLOWED_ORIGINS.has(origin);
   }
 
   dispose() {
@@ -325,7 +340,7 @@ class CppSession extends Session {
       }
 
       case "boardDetails": {
-        const args = ["board", "details", "-b", params.fqbn, "--format", "json"];
+        const args = ["board", "details", "-b", resolveFqbn(params.fqbn), "--format", "json"];
         if (params.boardOptions) {
           args.push("--board-options", params.boardOptions);
         }
@@ -464,7 +479,7 @@ class CppSession extends Session {
         return this._exportBinary(params);
 
       case "simSupported":
-        return { ok: true, supported: true, boards: [SIM_FQBN] };
+        return { ok: true, supported: true, boards: Object.keys(SIM_BOARDS) };
       case "simBuild":
         return this._simBuild(params);
       case "upload":
@@ -529,12 +544,14 @@ class CppSession extends Session {
 
       case "configSet": {
         const key = String(params.key || "").trim();
-        if (!/^[A-Za-z0-9_.]+$/.test(key)) {
-          throw new Error("invalid setting key");
+        const value = String(params.value ?? "");
+        if (!CONFIG_SWITCHES.has(key)) {
+          throw new Error(`this setting can't be changed here: ${key}`);
         }
-        return this._runCliStream(
-          this._cli(["config", "set", key, String(params.value ?? "")]),
-        );
+        if (value !== "true" && value !== "false") {
+          throw new Error(`${key} must be true or false`);
+        }
+        return this._runCliStream(this._cli(["config", "set", key, value]));
       }
 
       case "configAddUrl": {
@@ -762,6 +779,7 @@ class CppSession extends Session {
   async _sketchSaveDisk({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
+    assertSketchFiles(files || {});
     const res = await this._showOpenDialog({
       title: "Choose a location to save the sketch",
       properties: ["openDirectory", "createDirectory"],
@@ -769,12 +787,10 @@ class CppSession extends Session {
     if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const target = path.join(res.filePaths[0], safe);
     fs.mkdirSync(target, { recursive: true });
-    for (const key of Object.keys(files || {})) {
-      const base = path.basename(key);
-      if (base !== key) continue; // tolak path traversal
+    for (const base of Object.keys(files || {})) {
       // code.ino -> <nama>.ino (syarat arduino-cli: nama .ino = nama folder).
       const outName = base === "code.ino" ? `${safe}.ino` : base;
-      fs.writeFileSync(path.join(target, outName), files[key], "utf8");
+      fs.writeFileSync(path.join(target, outName), files[base], "utf8");
     }
     return { ok: true, dir: target };
   }
@@ -783,6 +799,7 @@ class CppSession extends Session {
   async _sketchExportZip({ name, files }) {
     const safe = String(name || "").trim();
     if (!SKETCH_NAME_RE.test(safe)) throw new Error("invalid sketch name");
+    assertSketchFiles(files || {});
     const save = await this._showSaveDialog({
       title: "Export sketch as .zip",
       defaultPath: `${safe}.zip`,
@@ -793,11 +810,9 @@ class CppSession extends Session {
     const tmp = path.join(this.userDataPath, "cpp", "_export", safe);
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(tmp, { recursive: true });
-    for (const key of Object.keys(files || {})) {
-      const base = path.basename(key);
-      if (base !== key) continue;
+    for (const base of Object.keys(files || {})) {
       const outName = base === "code.ino" ? `${safe}.ino` : base;
-      fs.writeFileSync(path.join(tmp, outName), files[key], "utf8");
+      fs.writeFileSync(path.join(tmp, outName), files[base], "utf8");
     }
     await this._runCli(
       this._cli(["sketch", "archive", tmp, save.filePath, "-f"]),
@@ -1237,6 +1252,9 @@ class CppSession extends Session {
       if (typeof files[name] !== "string") {
         throw new Error(`file content must be a string: ${name}`);
       }
+      if (readsOtherFiles(files[name])) {
+        throw new Error(`${name} may not include files from outside the project`);
+      }
       total += Buffer.byteLength(files[name], "utf8");
     }
     if (total > SIM_MAX_TOTAL_BYTES) {
@@ -1248,20 +1266,36 @@ class CppSession extends Session {
   // memory: null — parsing pemakaian memori hanya ada di frontend nomo-cpp.
   async _simBuild({ fqbn, files }) {
     if (this._tool) throw new Error("another operation is running");
-    if (fqbn !== SIM_FQBN) throw new Error("unsupported board");
+    if (!Object.hasOwn(SIM_BOARDS, String(fqbn))) throw new Error("unsupported board");
     this._validateSimFiles(files);
-    this._tool = this._newArduino(fqbn, null);
+    const core = fqbn.split(":").slice(0, 2).join(":");
+    // arduino:avr ships with the app; asking the CLI about it would only slow every Start down
+    if (core !== "arduino:avr" && !(await this._coreList()).some((c) => c.id === core && c.installedVersion)) {
+      throw new Error(`core not installed: ${core}`);
+    }
+    if (this._tool) throw new Error("another operation is running");
+    const tool = (this._tool = this._newArduino(fqbn, null));
+    let late = false;
+    const timer = setTimeout(() => { late = true; tool.abortUpload(); }, this._simBuildTimeout ?? SIM_BUILD_TIMEOUT_MS);
     try {
       // Folder export dipakai ulang antar build: buang hex lama agar build
       // yang gagal tak pernah mengembalikan hex basi.
-      const hexPath = path.join(this._tool.exportDir(), "code.ino.hex");
+      const kind = SIM_BOARDS[fqbn], esp32 = kind.startsWith("esp32");
+      const hexPath = path.join(this._tool.exportDir(), `code.ino.${esp32 ? "bin" : kind}`);
       fs.rmSync(hexPath, { force: true });
-      const exit = await this._tool.build(files, [], { exportBinaries: true });
+      const exit = await this._tool.build(files, [], { exportBinaries: true, properties: esp32 ? [...(SIM_BUILD_PROPERTIES[fqbn] ?? []), ...RECORD_FILES] : SIM_BUILD_PROPERTIES[fqbn] });
+      if (late) throw new Error("Build took too long");
       if (exit === "Aborted") throw new Error("Build aborted");
       if (exit !== "Success") throw new Error("Build failed");
-      if (!fs.existsSync(hexPath)) throw new Error("Build produced no hex");
-      return { hex: fs.readFileSync(hexPath, "utf8"), memory: null };
+      if (!fs.existsSync(hexPath)) throw new Error("Build produced no program");
+      if (esp32) {
+        assertOnlyOwnFiles(tool.buildDir(), tool.sourceDirs());
+        keepForNextBuild(tool.buildDir());
+      }
+      if (esp32) return { hex: esp32Program(path.dirname(hexPath), "code.ino", kind), memory: null };
+      return { hex: fs.readFileSync(hexPath, kind === "bin" ? "base64" : "utf8"), memory: null };
     } finally {
+      clearTimeout(timer);
       this._tool = null;
     }
   }

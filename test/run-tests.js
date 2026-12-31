@@ -113,6 +113,22 @@ try {
     "package.json must have the start:gui script",
   );
 
+  // Security: certificate errors are never ignored, and Python only runs for the IDE's own page.
+  require("assert").ok(
+    !mainSource.includes("ignore-certificate-errors"),
+    "main.js must not ignore certificate errors",
+  );
+  require("assert").ok(
+    !/ipcMain\.(handle|on)\(\s*"(nomopro-python|get-python)/.test(mainSource),
+    "main.js must register Python handlers with ideIpc",
+  );
+  for (const f of ["pip-manager", "project-deps", "safe-install", "diagnostic-bundle", "offline-cache", "recovery-mode", "nlp"]) {
+    require("assert").ok(
+      /const ipcMain = require\("\.\/ide-frame"\)\.ideIpcMain\(\)/.test(fs.readFileSync(path.join(ROOT, `src/main/${f}.js`), "utf8")),
+      `src/main/${f}.js must use the guarded ipcMain`,
+    );
+  }
+
   // Nomo Sim standalone window: the four IPC channels, lang validation, the bundled page,
   // and the Leave/Stay dialog for unsaved changes.
   for (const ch of ["nomosim-open", "nomosim-back", "nomosim-file-open", "nomosim-file-save"]) {
@@ -335,7 +351,7 @@ console.log("\n--- Nomo Sim simBuild unit tests ---");
 if (fs.existsSync(MOCHA)) {
   const simResult = spawnSync(
     process.execPath,
-    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js")],
+    [MOCHA, path.join(__dirname, "unit", "cpp-sim-build.test.js"), path.join(__dirname, "unit", "compiled-files.test.js")],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -362,7 +378,7 @@ console.log("\n--- Nomo Sim project files unit tests ---");
 if (fs.existsSync(MOCHA)) {
   const filesResult = spawnSync(
     process.execPath,
-    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js")],
+    [MOCHA, path.join(__dirname, "unit", "nomosim-files.test.js"), path.join(__dirname, "unit", "nomosim-net.test.js"), path.join(__dirname, "unit", "who-may-connect.test.js")],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -382,6 +398,29 @@ if (fs.existsSync(MOCHA)) {
   }
 } else {
   console.log("  ⚠ mocha not found, skipping Nomo Sim project files tests");
+}
+
+// 4e. Unit tests: who may use the link server, the Python bridges and new windows; what may be compiled
+console.log("\n--- Security unit tests ---");
+if (fs.existsSync(MOCHA)) {
+  const secResult = spawnSync(
+    process.execPath,
+    [MOCHA, ...["who-may-connect", "ide-frame", "new-windows", "sketch-input", "nlp-scripts"].map((n) => path.join(__dirname, "unit", n + ".test.js"))],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], cwd: ROOT },
+  );
+  if (secResult.status === 0) {
+    console.log(secResult.stdout
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => "  " + l)
+      .join("\n"));
+  } else {
+    console.error(secResult.stdout);
+    console.error(secResult.stderr);
+    exitCode = 1;
+  }
+} else {
+  console.log("  ⚠ mocha not found, skipping security tests");
 }
 
 // 5. Source contract validation for pip
@@ -409,10 +448,6 @@ try {
     "pip-manager.js must register pip-cache-info handler",
   );
   require("assert").ok(
-    pipSource.includes("pip-run-in-venv"),
-    "pip-manager.js must register pip-run-in-venv handler",
-  );
-  require("assert").ok(
     pipSource.includes("python-env"),
     "pip-manager.js must use python-env directory for venv",
   );
@@ -437,10 +472,6 @@ try {
   require("assert").ok(
     preloadSource.includes("pip-cache"),
     "preload.js must call pip-cache IPC",
-  );
-  require("assert").ok(
-    preloadSource.includes("pip-run-in-venv"),
-    "preload.js must call pip-run-in-venv IPC",
   );
   require("assert").ok(
     preloadSource.includes("pip-ensure-venv"),

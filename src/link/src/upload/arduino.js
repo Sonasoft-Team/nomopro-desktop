@@ -8,6 +8,7 @@ const {
   resolveArduinoConfigFile,
 } = require("../lib/arduino-config-path");
 const traceLog = require("../lib/trace-log");
+const { resolveFqbn, pathInside, assertSketchFiles } = require("../lib/sketch-input");
 
 const AVRDUDE_STDOUT_GREEN_START = /Reading \||Writing \|/g;
 const AVRDUDE_STDOUT_GREEN_END = /%/g;
@@ -17,6 +18,22 @@ const AVRDUDE_STDOUT_RED_START =
 const AVRDUDE_STDERR_RED_IGNORE = /Executable segment sizes/g;
 
 const ABORT_STATE_CHECK_INTERVAL = 100;
+
+// Files the ESP32, STM32 and ESP8266 cores hand to the compiler as its options, which can start any program
+// on this computer. A sketch from somebody else must not bring one.
+const COMPILER_OPTIONS_RE = /^build_opt\.h$|\.ino\.globals\.h$/i;
+
+// Killing arduino-cli alone leaves the compiler it started running.
+function killTree(child) {
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]).on("error", () => child.kill());
+    return;
+  }
+  const rows = String(spawnSync("ps", ["-Ao", "pid=,ppid="]).stdout || "").trim().split("\n").map((row) => row.trim().split(/\s+/).map(Number));
+  const family = [child.pid];
+  for (const pid of family) family.push(...rows.filter(([, parent]) => parent === pid).map(([id]) => id)); // grows while it runs
+  for (const pid of family) try { process.kill(pid); } catch (_) { /* it has ended */ }
+}
 
 class Arduino {
   constructor(peripheralPath, config, userDataPath, toolsPath, sendstd) {
@@ -38,17 +55,14 @@ class Arduino {
 
       // If the fqbn is an object means the value of this parameter is
       // different under different systems.
-      if (typeof this._config.fqbn === "object") {
-        this._config.fqbn = this._config.fqbn[os.platform()];
-      }
+      this._config.fqbn = resolveFqbn(this._config.fqbn);
 
       const projectPathName = `${this._config.fqbn.replace(/:/g, "_")}_project`
         .split(/_/)
         .splice(0, 3)
         .join("_");
-      this._projectfilePath = path.join(
-        userDataPath,
-        "arduino",
+      this._projectfilePath = pathInside(
+        path.join(userDataPath, "arduino"),
         projectPathName,
       );
 
@@ -92,6 +106,17 @@ class Arduino {
     return this._exportPath;
   }
 
+  buildDir() {
+    return this._buildPath;
+  }
+
+  // The folders a sketch may take files from: itself, the build, and the installed cores and libraries.
+  sourceDirs() {
+    let dirs = {};
+    try { dirs = (yaml.load(fs.readFileSync(this._configFile, "utf8")) || {}).directories || {}; } catch (_) { /* none */ }
+    return [this._codeFolderPath, this._buildPath, path.join(this._arduinoPath, "libraries"), dirs.data, dirs.user];
+  }
+
   build(code, library = [], options = {}) {
     return new Promise((resolve, reject) => {
       if (!fs.existsSync(this._codeFolderPath)) {
@@ -107,15 +132,16 @@ class Arduino {
               new Error("multi-file sketch must contain a 'code.ino' entry"),
             );
           }
+          const refused = Object.keys(code).find((name) => COMPILER_OPTIONS_RE.test(name));
+          if (refused) return reject(new Error(`a sketch may not contain ${refused}: it sets compiler options`));
+          assertSketchFiles(code);
           // Folder sketch dipakai ulang antar build. Bersihkan dulu supaya
           // file yang dihapus/di-rename di frontend tidak tetap ikut
           // ter-compile.
           fs.rmSync(this._codeFolderPath, { recursive: true, force: true });
           fs.mkdirSync(this._codeFolderPath, { recursive: true });
           for (const name of Object.keys(code)) {
-            const safe = path.basename(name);
-            if (safe !== name) continue; // tolak path traversal
-            fs.writeFileSync(path.join(this._codeFolderPath, safe), code[name]);
+            fs.writeFileSync(pathInside(this._codeFolderPath, name), code[name]);
           }
         } else {
           fs.writeFileSync(this._codefilePath, code);
@@ -150,6 +176,15 @@ class Arduino {
       // arduino-cli mengabaikannya dan tak ada biner yang diekspor.
       if (options.exportBinaries) {
         args.splice(args.length - 1, 0, "--export-binaries", "--output-dir", this._exportPath);
+      }
+
+      for (const property of options.properties || []) {
+        args.splice(args.length - 1, 0, "--build-property", property);
+      }
+
+      // The ESP32 core forgets the quotes around this one path, and "Application Support" has a space.
+      if (this._config.fqbn.startsWith("esp32:") && process.platform !== "win32" && /\s/.test(this._buildPath)) {
+        args.splice(args.length - 1, 0, "--build-property", `file_opts.path=${path.join(os.tmpdir(), `nomokit-file-opts-${process.pid}`)}`);
       }
 
       const started = Date.now();
@@ -196,7 +231,8 @@ class Arduino {
 
       const listenAbortSignal = setInterval(() => {
         if (this._abort) {
-          arduinoBuilder.kill();
+          clearInterval(listenAbortSignal);
+          killTree(arduinoBuilder);
           return resolve("Aborted");
         }
       }, ABORT_STATE_CHECK_INTERVAL);
@@ -358,10 +394,9 @@ class Arduino {
   }
 
   flashRealtimeFirmware() {
-    const firmwarePath = path.join(
-      this._arduinoPath,
-      "../../firmwares/arduino",
-      this._config.firmware,
+    const firmwarePath = pathInside(
+      path.join(this._arduinoPath, "../../firmwares/arduino"),
+      String(this._config.firmware),
     );
     // No read-back verify for the prebuilt realtime image: on Uno boards the ~27 KB write
     // completes, then the long read-back drops out part-way ("programmer is out of sync",

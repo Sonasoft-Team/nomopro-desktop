@@ -219,8 +219,11 @@ renderer's MicroPython flashing UI.
 session (one per WebSocket, its own build folder under the link's data dir, e.g. macOS
 `~/Library/Application Support/nomokit-desktop/link-data/link/cpp/<sessionId>`, removed on
 disconnect when idle) for the embedded Nomo C++ editor: boards/cores/libraries, verify, upload,
-serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Origins are
-allow-listed (`ALLOWED_ORIGINS`: `file://` / `"null"` plus the dev servers on 8601, 5173, 5174).
+serial monitor, named sketches (`sketchSave`/`sketchLoad`), disk/zip save and open. Who may connect to
+any session is decided once, in `src/main/who-may-connect.js` (in the app, so an older `src/link` bundle is
+guarded too): the app's own pages by a secret header, nomo-kit.com for serial and BLE only, the dev servers
+on 8601, 5173, 5174 only when unpackaged. A `file://` or `"null"` origin alone is refused. Boards (fqbn) and
+file names are checked in `src/link/src/lib/sketch-input.js`.
 `CPP_API_VERSION` stays `1` — Nomo C++ checks it with `!==`, so new methods are added and feature-
 detected rather than bumped. For **Nomo Sim** (the standalone Arduino Uno simulator, opened from the Pro IDE's landing-page card):
 - `simSupported()` -> `{ ok, supported: true, boards: ['arduino:avr:uno'] }`. Older apps answer
@@ -247,6 +250,11 @@ HTML/CSS/JS pages (Bootstrap-styled, Indonesian-language copy), not React/GUI-fr
 - Login pop-up — a modal `BrowserWindow` (`auth-window.js`) over the IDE that loads
   `https://nomo-kit.com/auth/popup?client=desktop`; the token comes back through `preload-auth.js`,
   never in a URL. The IDE window is not replaced.
+
+**Python and pip bridges are for the IDE's top frame only** (`src/main/ide-frame.js`): `preload.js` does not
+expose them in iframes or Nomo Sim, and main refuses other callers. Register such handlers with `ideIpcMain()`.
+`file://` iframes are same-origin with the IDE, so this does not contain a hostile script inside them.
+`npm run test:electron` checks this, the link server and new windows in the real app (needs `fetch:gui`).
 
 **Bundled Python execution flow.** Renderer calls `window.nomoproDesktopPython.runPythonCode(code)`
 → `preload.js` `ipcRenderer.invoke("nomopro-python-run", ...)` → the handler in `main.js` picks a

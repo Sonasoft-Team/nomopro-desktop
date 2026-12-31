@@ -13,6 +13,7 @@
     "start:gui": "electron . --local-gui",
     "link:dev": "node scripts/run-link-dev.js",
     "test:smoke": "node test/run-tests.js",
+    "test:electron": "electron test/e2e/electron-security.js",
     "test:e2e": "node test/e2e/e2e-test-matrix.js",
     "postinstall": "electron-rebuild -f -w @abandonware/noble",
     "check-bundled-python": "node test/smoke/check_bundled_python.js",

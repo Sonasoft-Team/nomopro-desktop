@@ -6,6 +6,8 @@ const {
   guardChildStdin,
   safeWriteStdin,
 } = require("./src/main/python-stdin");
+const { ideIpcMain, DEV_FLAG } = require("./src/main/ide-frame");
+const { guardNewWindows } = require("./src/main/new-windows");
 
 // Backstop: writing to any child process's stdin after its read end closed
 // raises an async EPIPE on the stream. The per-spawn guards above cover the
@@ -192,7 +194,6 @@ const loadInitialPage = ({ direct = false } = {}) => {
     doLoad();
   }
 };
-app.commandLine.appendSwitch("ignore-certificate-errors");
 const createWindow = () => {
   win = new BrowserWindow({
     webPreferences: {
@@ -204,12 +205,14 @@ const createWindow = () => {
       // so page JS still has no Node access.
       nodeIntegrationInSubFrames: true,
       preload: path.join(__dirname, "preload.js"),
+      additionalArguments: app.isPackaged ? [] : [DEV_FLAG],
     },
     icon: path.join(__dirname, "/src/assets/img/nomokit.png"),
     title: "Nomokit-Desktop" + " - " + "v" + app.getVersion(),
     // Matches the loading page, so there is no white flash before it paints.
     backgroundColor: "#f5f7fb",
   });
+  guardNewWindows(win.webContents, shell);
   // Show a loading screen at once. The setup below (IPC handlers, menu, link server with its native
   // modules) runs on this thread and takes ~0.5 s on a fast Mac, more on Windows; doing it first left
   // a blank, unresponsive window. It now starts after the loading page has painted.
@@ -251,6 +254,7 @@ const createWindow = () => {
   // Paths this window's open/save dialogs returned: the only ones nomosim-file-save may write
   // to without asking again.
   nomoSimAllowedPaths = new Set();
+  win.on("closed", () => nomosimNet.close()); // also the window with a board's page
   win.maximize();
   if (!app.isPackaged) win.webContents.openDevTools();
   // Retry the initial GUI load if the dev link server is not accepting
@@ -323,7 +327,7 @@ const createWindow = () => {
     // throw here skipped loadInitialPage() and left a blank window.
     try {
       const { startLink: _startLink } = require("./src/main/link");
-      link = _startLink({ win });
+      link = _startLink({ win, dev: !app.isPackaged });
     } catch (err) {
       logger.warn("Link server failed to start: " + (err.message || err));
       link = null;
@@ -565,6 +569,8 @@ const setMenu = () => _setMenu({ win, appRoot, app });
 
 // ---- Hardened Python runner IPC for renderer bridge ----
 const { ipcMain } = require("electron");
+// Same, but refuses every frame except the IDE's top one: these handlers run Python on this computer.
+const ideIpc = ideIpcMain();
 const childProcess = require("child_process");
 
 // Checks that a Python candidate runs, WITHOUT blocking the main process. These checks used
@@ -599,6 +605,7 @@ const checkPython = (candidate) => {
 // ---- Nomo Sim: the single window swaps between the IDE and Nomo Sim ----
 const nomosimFiles = require("./src/main/nomosim-files");
 let nomoSimAllowedPaths = new Set();
+let nomoSimLang = "en";
 
 const fromMainWindow = (event) => nomosimFiles.isMainFrameSender(event, win);
 
@@ -616,6 +623,7 @@ ipcMain.handle("nomosim-open", async (event, args) => {
   if (!fromMainWindow(event)) return;
   // Only 'en' | 'id' is ever used; the page loaded is fixed, never renderer-supplied.
   const lang = args && args.lang === "id" ? "id" : "en";
+  nomoSimLang = lang;
   if (app.isPackaged || USE_LOCAL_GUI) {
     await swallowAbortedNav(
       win.loadFile(path.join(__dirname, "src/gui/nomokit-sim/index.html"), {
@@ -668,6 +676,42 @@ ipcMain.handle("nomosim-file-save", async (event, args) => {
   const r = nomosimFiles.writeProject(target, text, fs);
   if (r.path) nomoSimAllowedPaths.add(r.path);
   return r;
+});
+
+// Its simulated Wi-Fi. Only while Nomo Sim is the page: leaving or reloading it closes every connection.
+const nomosimPage = require("./src/main/nomosim-page").createNomoSimPage({
+  BrowserWindow,
+  session: require("electron").session,
+});
+const { nomosimNetQuestion, ALLOW } = require("./src/main/nomosim-net-question");
+const nomosimNet = require("./src/main/nomosim-net").createNomoSimNet({
+  net: require("net"),
+  dgram: require("dgram"),
+  dns: require("dns"),
+  os: require("os"),
+  closed: () => nomosimPage.close(),
+  // The page has no part in this: there is no message that answers it.
+  ask: async ({ host, port, signal }) => {
+    if (!win || win.isDestroyed()) return false;
+    const { response } = await dialog.showMessageBox(win, nomosimNetQuestion({ host, port, signal, lang: nomoSimLang }));
+    return response === ALLOW;
+  },
+  send: (message) => {
+    if (win && !win.isDestroyed()) win.webContents.send("nomosim-net-events", message);
+  },
+});
+ipcMain.on("nomosim-net", (event, records) => {
+  if (!fromMainWindow(event)) return;
+  if (!(records instanceof Uint8Array)) return nomosimNet.close();
+  if (!new URL(event.senderFrame.url).pathname.endsWith("/nomokit-sim/index.html")) return;
+  event.sender.removeListener("did-navigate", nomosimNet.close);
+  event.sender.once("did-navigate", nomosimNet.close);
+  nomosimNet.take(records);
+});
+
+ipcMain.on("nomosim-net-door", (event) => {
+  const url = fromMainWindow(event) && nomosimNet.door();
+  if (url) nomosimPage.open(url);
 });
 
 let currentPythonProc = null;
@@ -731,7 +775,7 @@ const cleanupBeforeInstallUpdate = async () => {
   }
 };
 
-ipcMain.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
+ideIpc.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
   // Kill any existing process first
   killCurrentPython();
 
@@ -963,7 +1007,7 @@ ipcMain.handle("nomopro-python-run", async (event, { code, timeoutMs }) => {
   });
 });
 
-ipcMain.handle("nomopro-python-write-stdin", async (event, data) => {
+ideIpc.handle("nomopro-python-write-stdin", async (event, data) => {
   logger.info("[Python-writeStdin] proc exists:", !!currentPythonProc);
   if (safeWriteStdin(currentPythonProc, String(data) + "\n")) {
     return { written: true };
@@ -972,7 +1016,7 @@ ipcMain.handle("nomopro-python-write-stdin", async (event, data) => {
   return { written: false, reason: "no-process-or-stdin" };
 });
 
-ipcMain.handle("nomopro-python-stop", async () => {
+ideIpc.handle("nomopro-python-stop", async () => {
   if (currentPythonProc && !currentPythonProc.killed) {
     try {
       currentPythonProc.kill("SIGKILL");
@@ -993,7 +1037,7 @@ ipcMain.handle("nomopro-python-stop", async () => {
   return { stopped: false, reason: "no-process" };
 });
 
-ipcMain.handle("get-python-candidates", async () => {
+ideIpc.handle("get-python-candidates", async () => {
   return getPythonCandidates();
 });
 
@@ -1059,7 +1103,7 @@ const killAllPersistentPythonSessions = () => {
 
 app.on("before-quit", killAllPersistentPythonSessions);
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-start-persistent",
   async (event, { sessionId, code }) => {
     if (!sessionId) throw new Error("sessionId is required");
@@ -1265,7 +1309,7 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-persistent-write-stdin",
   async (event, { sessionId, data }) => {
     const session = persistentPythonSessions.get(sessionId);
@@ -1283,7 +1327,7 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle(
+ideIpc.handle(
   "nomopro-python-persistent-stop",
   async (event, { sessionId }) => {
     const session = persistentPythonSessions.get(sessionId);
@@ -1305,7 +1349,7 @@ ipcMain.handle(
 // ---- Python version check (independent of both the legacy single-slot run
 // and the persistent-session map above, so it never kills or interferes with
 // either) ----
-ipcMain.handle("nomopro-python-version", async () => {
+ideIpc.handle("nomopro-python-version", async () => {
   const candidates = getPythonCandidates();
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
